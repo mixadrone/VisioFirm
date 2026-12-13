@@ -14,6 +14,7 @@ from visiofirm.security import SECRET_KEY
 from visiofirm.models.user import User
 from visiofirm.routes.dashboard import get_current_user_optional
 from visiofirm.errortracker import VFSessionTracker
+from visiofirm.utils.path_migration import rebase_all_project_paths
 import os
 import mimetypes
 
@@ -29,6 +30,13 @@ from starlette.types import Scope, Receive, Send
 import typing
 
 class CustomStaticFiles(StarletteStaticFiles):
+    def file_response(self, *args, **kwargs):
+        # Force browsers to revalidate static assets (cheap 304 via ETag) so
+        # JS/CSS updates are picked up without a manual cache clear.
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["path"].endswith((".js", ".min.js", ".mjs")):
             # Temporarily patch guess_type for this request
@@ -49,6 +57,9 @@ async def lifespan(app: FastAPI):
     # available regardless of whether the app was launched via run.py or
     # directly via uvicorn (e.g. in Docker).
     init_db()
+    # Projects may be shared between native Windows and Docker runs:
+    # rebase stored absolute paths onto the current environment.
+    rebase_all_project_paths(PROJECTS_FOLDER)
     tracker = VFSessionTracker()
     tracker.start_session()
     app.tracker = tracker
