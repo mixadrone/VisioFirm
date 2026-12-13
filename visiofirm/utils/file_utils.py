@@ -52,6 +52,50 @@ class CocoAnnotationParser:
         logger.info(f"Image {image_file_name} not found in COCO annotations")
         return []
 
+def is_coco_json(path):
+    """Return True if the JSON file looks like a COCO annotation file."""
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get('images'), list) and isinstance(data.get('annotations'), list)
+
+
+def is_yolo_yaml(path):
+    """Return True if the YAML file looks like a YOLO dataset config (has class names)."""
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get('names'), (list, dict)) and len(data['names']) > 0
+
+
+def parse_yolo_line(line):
+    """Split a YOLO label line into (fields, confidence).
+
+    Standard YOLO lines always have an odd number of fields (bbox: 5, OBB: 9,
+    polygon: 1 + 2k). Prediction exports (e.g. Ultralytics ``save_conf=True``)
+    append a confidence value, making the count even; it is split off and
+    returned separately (None when absent).
+    """
+    parts = line.strip().split()
+    confidence = None
+    if len(parts) >= 6 and len(parts) % 2 == 0:
+        try:
+            confidence = float(parts[-1])
+        except ValueError:
+            confidence = None
+        parts = parts[:-1]
+    return parts, confidence
+
+
+def split_yolo_line(line):
+    """Split a YOLO label line, dropping a trailing confidence column if present."""
+    return parse_yolo_line(line)[0]
+
+
 class YoloAnnotationParser:
     def __init__(self, yaml_path, images_dir=None):
         with open(yaml_path, 'r') as f:
@@ -74,10 +118,13 @@ class YoloAnnotationParser:
             annotations = []
             with open(txt_file, 'r') as f:
                 for line in f:
-                    parts = line.strip().split()
+                    parts, confidence = parse_yolo_line(line)
+                    if not parts:
+                        continue
                     if len(parts) < 5:
                         logger.warning(f"Invalid YOLO annotation line in {txt_file}: {line.strip()}")
                         continue
+                    count_before = len(annotations)
                     class_id = int(parts[0])
                     if 0 <= class_id < len(self.classes):
                         class_name = self.classes[class_id]
@@ -105,6 +152,8 @@ class YoloAnnotationParser:
                                 'obbox': None,
                                 'segmentation': points
                             })
+                    if len(annotations) > count_before:
+                        annotations[-1]['confidence'] = confidence
             #logger.info(f"Retrieved {len(annotations)} YOLO annotations for {image_file_name}")
             return annotations
         logger.info(f"No YOLO annotations found for {image_file_name}")

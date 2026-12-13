@@ -7,6 +7,7 @@ import json
 import math
 import logging
 from visiofirm.utils import CocoAnnotationParser, YoloAnnotationParser, NameMatcher, is_valid_image
+from visiofirm.utils.file_utils import parse_yolo_line, is_coco_json, is_yolo_yaml
 from visiofirm.config import VALID_IMAGE_EXTENSIONS
 from tqdm import tqdm 
 
@@ -521,6 +522,66 @@ class Project:
             conn.commit()
             #print(f"Saved {saved_count}/{len(annotations)} annotations for '{os.path.basename(image_path)}' in project '{self.name}'")
 
+    def save_preannotations(self, image_path, annotations, default_confidence=1.0):
+        """Store imported labels as pre-annotations awaiting review.
+
+        Replaces existing pre-annotations of the image; confirmed annotations
+        are left untouched. Each annotation may carry a ``confidence`` value
+        (e.g. from a YOLO prediction export); ``default_confidence`` is used otherwise.
+        """
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            row = conn.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (image_path,)).fetchone()
+            if not row:
+                logger.error(f"Image {image_path} not found in database for project {self.name}")
+                return 0
+            image_id = row[0]
+            conn.execute('DELETE FROM Preannotations WHERE image_id = ?', (image_id,))
+
+            seen = set()
+            saved = 0
+            for anno in annotations:
+                class_name = anno.get('category_name') or anno.get('label')
+                if not class_name:
+                    continue
+                confidence = anno.get('confidence')
+                confidence = float(default_confidence if confidence is None else confidence)
+                x = y = width = height = segmentation = None
+                rotation = 0.0
+
+                if self.setup_type == "Classification":
+                    anno_type = 'classification'
+                elif self.setup_type == "Segmentation":
+                    seg = anno.get('segmentation')
+                    if not (isinstance(seg, list) and seg):
+                        continue
+                    seg = seg[0] if isinstance(seg[0], list) else seg
+                    segmentation = json.dumps([float(c) for c in seg])
+                    anno_type = 'polygon'
+                else:
+                    try:
+                        x, y, width, height = map(float, anno.get('bbox') or ())
+                    except (TypeError, ValueError):
+                        continue
+                    if width <= 0 or height <= 0:
+                        continue
+                    if self.setup_type == "Oriented Bounding Box":
+                        anno_type = 'obbox'
+                        rotation = float(anno.get('rotation', 0))
+                    else:
+                        anno_type = 'rect'
+
+                key = (anno_type, class_name, segmentation) + tuple(
+                    round(v, 4) if v is not None else None for v in (x, y, width, height, rotation))
+                if key in seen:
+                    continue
+                seen.add(key)
+                conn.execute('''
+                    INSERT INTO Preannotations (image_id, type, class_name, x, y, width, height, rotation, segmentation, confidence)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (image_id, anno_type, class_name, x, y, width, height, rotation, segmentation, confidence))
+                saved += 1
+            return saved
+
     def get_annotations(self, image_path):
         print(f"Retrieving annotations for image '{os.path.basename(image_path)}' in project '{self.name}'...") 
         with closing(sqlite3.connect(self.db_path)) as conn:
@@ -811,8 +872,15 @@ class Project:
             print("No annotation files; skipping parsing")
             return
 
-        json_paths = [p for p in annotation_files if p.lower().endswith('.json')]
-        yaml_paths = [p for p in annotation_files if p.lower().endswith(('.yaml', '.yml'))]
+        # Ignore JSON/YAML files that are not annotation formats
+        # (e.g. tool settings like location_settings.json).
+        json_paths = [p for p in annotation_files if p.lower().endswith('.json') and is_coco_json(p)]
+        yaml_paths = [p for p in annotation_files if p.lower().endswith(('.yaml', '.yml')) and is_yolo_yaml(p)]
+        ignored = [os.path.basename(p) for p in annotation_files
+                   if p.lower().endswith(('.json', '.yaml', '.yml')) and p not in json_paths and p not in yaml_paths]
+        if ignored:
+            logger.info(f"Ignoring non-annotation files: {ignored}")
+            print(f"Ignoring {len(ignored)} non-annotation file(s): {', '.join(ignored[:5])}")
         txt_paths = [p for p in annotation_files if p.lower().endswith('.txt')]
 
         for anno_path in json_paths:
@@ -832,7 +900,7 @@ class Project:
                                 for anno in annotations:
                                     matched_class = name_matcher.match(anno.get('category_name', ''))
                                     if matched_class:
-                                        normalized_anno = {'category_name': matched_class, 'rotation': 0}
+                                        normalized_anno = {'category_name': matched_class, 'rotation': 0, 'confidence': anno.get('score')}
                                         if self.setup_type in ("Bounding Box", "Oriented Bounding Box"):
                                             if anno.get('bbox') and len(anno['bbox']) == 4:
                                                 normalized_anno['bbox'] = anno['bbox']
@@ -845,7 +913,7 @@ class Project:
                                                 continue
                                         normalized_annotations.append(normalized_anno)
                                 if normalized_annotations:
-                                    self.save_annotations(absolute_image_path, normalized_annotations)
+                                    self.save_preannotations(absolute_image_path, normalized_annotations)
                                     matched_count += 1
                         pbar.update(1)
                 pbar.set_postfix({'matched': matched_count})
@@ -877,7 +945,7 @@ class Project:
                                         for anno in annotations:
                                             matched_class = name_matcher.match(anno.get('category_name', ''))
                                             if matched_class:
-                                                normalized_anno = {'category_name': matched_class, 'rotation': 0}
+                                                normalized_anno = {'category_name': matched_class, 'rotation': 0, 'confidence': anno.get('confidence')}
                                                 if self.setup_type == "Bounding Box":
                                                     if anno.get('bbox_norm') and len(anno['bbox_norm']) == 4:
                                                         x_center, y_center, w, h = anno['bbox_norm']
@@ -913,7 +981,7 @@ class Project:
                                                 if 'bbox' in normalized_anno or 'segmentation' in normalized_anno:
                                                     normalized_annotations.append(normalized_anno)
                                         if normalized_annotations:
-                                            self.save_annotations(absolute_image_path, normalized_annotations, None)
+                                            self.save_preannotations(absolute_image_path, normalized_annotations)
                                             matched_count += 1
                                     else:
                                         logger.error(f"No image dimensions found for {absolute_image_path}")
@@ -949,7 +1017,7 @@ class Project:
                             project_classes = self.get_classes()
                             normalized_annotations = []
                             for line in lines:
-                                parts = line.strip().split()
+                                parts, confidence = parse_yolo_line(line)
                                 if len(parts) >= 5:
                                     class_id = int(parts[0])
                                     if 0 <= class_id < len(project_classes):
@@ -962,7 +1030,7 @@ class Project:
                                                 w * img_width,
                                                 h * img_height
                                             ]
-                                            normalized_annotations.append({
+                                            normalized_annotations.append({'confidence': confidence,
                                                 'category_name': class_name,
                                                 'bbox': bbox,
                                                 'rotation': 0
@@ -978,7 +1046,7 @@ class Project:
                                             dx = (points[2] - points[0]) * img_width
                                             dy = (points[3] - points[1]) * img_height
                                             rotation = math.degrees(math.atan2(dy, dx))
-                                            normalized_annotations.append({
+                                            normalized_annotations.append({'confidence': confidence,
                                                 'category_name': class_name,
                                                 'bbox': [min_x, min_y, width, height],
                                                 'rotation': rotation
@@ -988,12 +1056,12 @@ class Project:
                                             denormalized_points = []
                                             for i in range(0, len(points), 2):
                                                 denormalized_points.extend([points[i] * img_width, points[i + 1] * img_height])
-                                            normalized_annotations.append({
+                                            normalized_annotations.append({'confidence': confidence,
                                                 'category_name': class_name,
                                                 'segmentation': denormalized_points
                                             })
                             if normalized_annotations:
-                                self.save_annotations(abs_img_path, normalized_annotations)
+                                self.save_preannotations(abs_img_path, normalized_annotations)
             except Exception as e:
                 logger.error(f"Error parsing standalone TXT file {os.path.basename(txt_path)}: {e}")
                 print(f"Error parsing TXT file {os.path.basename(txt_path)}: {str(e)}")

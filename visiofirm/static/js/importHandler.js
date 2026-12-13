@@ -82,21 +82,29 @@ async function getAllFilesFromTransfer(dataTransfer) {
     return files;
 }
 
+// Extensions relevant to the labeling workflow; everything else
+// (e.g. .geojson, .csv, .log) is dropped before upload.
+const VALID_EXT = ['.webp', '.jpg', '.jpeg', '.png', '.avif'];
+const VIDEO_EXT = ['.mp4', '.avi', '.mov', '.mkv'];
+const COMPRESSED_EXT = ['.zip', '.tar', '.gz', '.rar'];
+const ANNOTATION_EXT = ['.txt', '.json', '.yaml', '.yml'];
+const RELEVANT_EXT = [...VALID_EXT, ...VIDEO_EXT, ...COMPRESSED_EXT, ...ANNOTATION_EXT];
+
+function fileExt(file) {
+    return file.name.toLowerCase().match(/\.[0-9a-z]+$/)?.[0] || '';
+}
+
+// Keep only files that take part in labeling (images, videos, archives, annotations)
+export function filterRelevantFiles(files) {
+    return files.filter(file => RELEVANT_EXT.includes(fileExt(file)));
+}
+
 // Display file list, including images, archives, and annotations
 export function showFileList(files, listElement, dropIcon, compressMsg) {
-    const VALID_EXT = ['.webp', '.jpg', '.jpeg', '.png', '.avif'];
-    const COMPRESSED_EXT = ['.zip', '.tar', '.rar'];
-    const ANNOTATION_EXT = ['.txt', '.json', '.yaml'];
-
     listElement.innerHTML = '';
-    const hasCompressed = files.some(file => 
-        COMPRESSED_EXT.some(ext => file.name.toLowerCase().endsWith(ext))
-    );
+    const hasCompressed = files.some(file => COMPRESSED_EXT.includes(fileExt(file)));
 
-    const validFiles = files.filter(file => {
-        const ext = file.name.toLowerCase().match(/\.[0-9a-z]+$/)?.[0] || '';
-        return VALID_EXT.includes(ext) || COMPRESSED_EXT.includes(ext) || ANNOTATION_EXT.includes(ext);
-    });
+    const validFiles = filterRelevantFiles(files);
 
     if (validFiles.length > 0) {
         listElement.style.display = 'block';
@@ -116,9 +124,14 @@ export function showFileList(files, listElement, dropIcon, compressMsg) {
 
 // Initialize drop zone with comprehensive file handling
 export function initDropZone(dropZone, fileInput, fileList, dropIcon, compressMsg, progressContainer, submitBtn, isImportModal = false) {
-    const handleFiles = async (files) => {
+    const handleFiles = async (allFiles) => {
+        const files = filterRelevantFiles(allFiles);
+        const skipped = allFiles.length - files.length;
+        if (skipped > 0) {
+            console.info(`Import: skipped ${skipped} file(s) not related to labeling`);
+        }
         if (files.length === 0) {
-            progressContainer.innerHTML = '<p class="error">No files selected</p>';
+            progressContainer.innerHTML = '<p class="error">No supported files selected</p>';
             return;
         }
 

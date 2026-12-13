@@ -37,7 +37,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
     image_paths = []
     existing_image_names = set(existing_image_names or ())
     existing_image_names.update(name.casefold() for name in os.listdir(images_path))
-    annotation_extensions = {'.json', '.yaml', '.txt'}
+    annotation_extensions = {'.json', '.yaml', '.yml', '.txt'}
 
     print(f"Processing {len(all_files)} files...")
     for filename in all_files:
@@ -167,10 +167,21 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
             else:
                 logger.info(f"Video {filename} already exists, skipping")
 
-    # Flatten annotations from subdirs (if any left after extraction)
+    # Flatten annotations from subdirs (if any left after extraction) and
+    # drop files unrelated to labeling (e.g. .geojson, .csv, .log).
+    skipped_files = []
     for root, _, filenames in os.walk(temp_upload_dir):
         for fname in filenames:
-            if os.path.splitext(fname)[1].lower() in annotation_extensions:
+            file_ext = os.path.splitext(fname)[1].lower()
+            if file_ext not in annotation_extensions and file_ext not in {e.lower() for e in VALID_IMAGE_EXTENSIONS} \
+                    and file_ext not in VALID_VIDEO_EXTENSIONS and not fname.endswith('.lock'):
+                try:
+                    os.remove(os.path.join(root, fname))
+                    skipped_files.append(fname)
+                except OSError as e:
+                    logger.warning(f"Could not remove unrelated file {fname}: {e}")
+                continue
+            if file_ext in annotation_extensions:
                 src_path = os.path.join(root, fname)
                 dest_path = os.path.join(temp_upload_dir, secure_filename(fname))
                 if src_path != dest_path:
@@ -178,6 +189,10 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                     with FileLock(lock_path):
                         shutil.move(src_path, dest_path)
                     logger.info(f"Flattened annotation {fname} to {temp_upload_dir}")
+
+    if skipped_files:
+        logger.info(f"Ignored {len(skipped_files)} files unrelated to labeling: {skipped_files[:10]}")
+        print(f"Ignored {len(skipped_files)} file(s) unrelated to labeling")
 
     return image_paths
 
