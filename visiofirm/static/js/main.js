@@ -17,7 +17,7 @@ import {
     isAnnotationLabelHidden,
     setSelectedAnnotation
 } from './globals.js';
-import { initializeGridView, switchToAnnotationView, switchToGridView, sortImages, filterImages, filterByClass, toggleClassFilter, clearClassFilters, refreshImageList, toggleView, setCustomFilterRange } from './viewManagement.js';
+import { initializeGridView, switchToAnnotationView, switchToGridView, sortImages, filterImages, filterByClass, toggleClassFilter, clearClassFilters, refreshImageList, toggleView, setCustomFilterRange, setNameSearch } from './viewManagement.js';
 import { initToolControls } from './toolControls.js';
 import { initAnnotationInteraction } from './annotationInteraction.js';
 import { initKeyboardShortcuts } from './keyboardShortcuts.js';
@@ -74,7 +74,8 @@ export function updateAnnotationStatus(imagePath, isAnnotated, isPreannotated) {
         gridCard.dataset.annotationCount = annoCount;
         gridCard.dataset.classCount = classCount;
         const currentClasses = Array.from(new Set(annotations.map(a => a.label).filter(Boolean)));
-        gridCard.dataset.classes = currentClasses.join(' ');
+        // JSON keeps class names with spaces ("traffic light") intact for the class filter.
+        gridCard.dataset.classes = JSON.stringify(currentClasses);
         updateBadge(gridCard.querySelector('.card-image-container'), annoCount);
 
         let dotsContainer = gridCard.querySelector('.card-class-dots');
@@ -311,6 +312,8 @@ document.addEventListener('DOMContentLoaded', function () {
     // Share the guard across module URLs so page handlers are installed only once.
     if (document.documentElement.dataset.annotationInitialized === 'true') return;
     document.documentElement.dataset.annotationInitialized = 'true';
+    // Older versions wrote every cached image here and never read it back; free the quota.
+    try { localStorage.removeItem('annotationCache'); } catch (error) { /* storage unavailable */ }
     initGlobals();
     const config = JSON.parse(document.getElementById('app-config').textContent);
     const projectName = config.projectName;
@@ -498,15 +501,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const imageSearch = document.getElementById('image-name-search');
     if (imageSearch) {
         imageSearch.addEventListener('input', (e) => {
-            const term = e.target.value.toLowerCase().trim();
-            document.querySelectorAll('#grid-thumbnails .grid-card').forEach(card => {
-                const id = (card.dataset.id || '').toLowerCase();
-                card.style.display = id.includes(term) ? '' : 'none';
-            });
-            document.querySelectorAll('#list-table tbody tr').forEach(row => {
-                const id = (row.dataset.id || '').toLowerCase();
-                row.style.display = id.includes(term) ? '' : 'none';
-            });
+            setNameSearch(e.target.value);
+            updateBulkActionsState();
         });
     }
 
@@ -538,6 +534,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 const result = await response.json();
                 if (result.success) {
                     deleteModal.style.display = 'none';
+                    if ((result.deleted ?? imageUrls.length) < imageUrls.length) {
+                        alert(`Deleted ${result.deleted} of ${imageUrls.length} images; the rest were not found on the server.`);
+                    }
                     const galleryUrl = new URL(window.location.href);
                     galleryUrl.searchParams.delete('focus');
                     window.location.replace(galleryUrl.toString());
@@ -681,7 +680,8 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    document.querySelectorAll('input[type="range"], input[type="number"]').forEach(input => {
+    // Only the export split controls: other sliders and number fields have no .ratio-control.
+    document.querySelectorAll('.ratio-control input[type="range"], .ratio-control input[type="number"]').forEach(input => {
         input.addEventListener('input', function () {
             const split = this.closest('.ratio-control').dataset.split;
             const value = parseInt(this.value) || 0;
@@ -1579,9 +1579,10 @@ export function updateClassTags() {
         plus.className = 'add-btn';
         plus.addEventListener('click', () => {
             pushToUndoStack();
+            // `annotations` is an imported ES-module binding: mutate it, never reassign.
+            annotations.splice(0, annotations.length, { type: 'classification', label: cls });
             setSelectedLabel(cls);
             updateClassTags();
-            annotations = [{ type: 'classification', label: cls }];
             drawImage(); // Redraw if needed, though no visual annotations
         });
         tag.appendChild(plus);
@@ -1600,9 +1601,9 @@ export function updateClassTags() {
         minus.className = 'remove-btn';
         minus.addEventListener('click', () => {
             pushToUndoStack();
+            annotations.length = 0;
             setSelectedLabel(null);
             updateClassTags();
-            annotations = [];
             drawImage();
         });
         tag.appendChild(minus);

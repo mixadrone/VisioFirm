@@ -517,8 +517,13 @@ function handleMouseDown(e) {
 
 function handleMouseMove(e) {
     if ((isDragging || isRotating) && !dragUndoRecorded && selectedAnnotations.length > 0) {
-        pushToUndoStack();
-        dragUndoRecorded = true;
+        // A click or a move event without displacement is a selection, not an edit:
+        // record undo (which also sets isModified) only once the pointer has really moved.
+        const pos = getMousePos(canvas, e);
+        if (pos.x !== startX || pos.y !== startY) {
+            pushToUndoStack();
+            dragUndoRecorded = true;
+        }
     }
     processMouseMove(e);
 }

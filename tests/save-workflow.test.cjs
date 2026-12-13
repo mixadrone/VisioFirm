@@ -18,7 +18,7 @@ function fixture({ advance = true, success = true, delayed = false } = {}) {
         currentImageKey: '/images/1.jpg', annotations: [{ type: 'rect', label: 'a', x: 0, y: 0, width: 20, height: 10, isPreannotation: true, confidence: 0.9 }],
         annotationCache: {}, confidenceThreshold: 0.4, isModified: true, isAdvanceAfterSaveEnabled: advance,
         setIsModified(value) { context.isModified = value; },
-        updateAnnotationSummary() {}, saveCacheToStorage() {},
+        updateAnnotationSummary() {}, markImageClean() {},
         fetch(url, options) { requests++; payloads.push({ url, body: JSON.parse(options.body) }); return wait; },
         navigateImage() { moves++; },
         alert() {}, console: { error() {} }, setTimeout() {}, clearTimeout() {},

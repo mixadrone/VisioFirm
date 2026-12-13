@@ -72,10 +72,25 @@ export let customRange = {
 };
 let storageKey;
 let excludedImageIndex = 0;
+// Live image-name search; applied through row.hidden like every other filter, so
+// "Select All", bulk delete and export only see the rows the user can see.
+let nameSearchTerm = '';
 
 function imageStatus(row) {
     return row.dataset.preannotated === 'true' ? 'preannotated'
         : row.dataset.annotated === 'true' ? 'annotated' : 'unannotated';
+}
+
+// data-classes holds a JSON array; a space-separated list is still accepted for old markup.
+function rowClassList(row) {
+    const raw = row.dataset.classes || '';
+    if (raw.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) return parsed.map(String);
+        } catch (error) { /* fall through to the legacy format */ }
+    }
+    return raw.split(' ').filter(Boolean);
 }
 
 function imagePath(img) {
@@ -155,12 +170,9 @@ export function refreshImageList() {
             let matchesFilter = true;
             if (activeFilter === 'all') {
                 matchesFilter = true;
-            } else if (activeFilter === 'annotated') {
-                matchesFilter = row.dataset.annotated === 'true';
-            } else if (activeFilter === 'preannotated') {
-                matchesFilter = row.dataset.preannotated === 'true';
-            } else if (activeFilter === 'unannotated') {
-                matchesFilter = row.dataset.annotated !== 'true' && row.dataset.preannotated !== 'true';
+            } else if (activeFilter === 'annotated' || activeFilter === 'preannotated' || activeFilter === 'unannotated') {
+                // Same status rule as sorting: pending predictions override an old approval.
+                matchesFilter = imageStatus(row) === activeFilter;
             } else if (activeFilter === 'anno-0') {
                 matchesFilter = annoCount === 0;
             } else if (activeFilter === 'anno-1-5') {
@@ -173,10 +185,12 @@ export function refreshImageList() {
             }
 
             // Multi-class OR filter
-            const rowClasses = (row.dataset.classes || '').split(' ').filter(Boolean);
+            const rowClasses = rowClassList(row);
             const matchesClass = selectedClasses.size === 0 || Array.from(selectedClasses).some(cls => rowClasses.includes(cls));
 
-            row.hidden = !(matchesFilter && matchesClass);
+            const matchesSearch = !nameSearchTerm || (row.dataset.id || '').toLowerCase().includes(nameSearchTerm);
+
+            row.hidden = !(matchesFilter && matchesClass && matchesSearch);
             const checkbox = row.querySelector('.image-checkbox');
             if (row.hidden && checkbox) checkbox.checked = false;
             if (orderChanged) row.parentElement.appendChild(row);
@@ -267,6 +281,11 @@ export function setCustomFilterRange(range) {
     customRange = { ...customRange, ...range };
     activeFilter = 'custom-range';
     savePreferences();
+}
+
+export function setNameSearch(term) {
+    nameSearchTerm = String(term || '').toLowerCase().trim();
+    refreshImageList();
 }
 
 export function filterImages(filterType) {

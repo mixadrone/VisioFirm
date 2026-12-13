@@ -4,7 +4,7 @@ import {
   AutoProcessor,
   RawImage,
   Tensor
-} from "https://cdn.jsdelivr.net/npm/@huggingface/transformers/dist/transformers.min.js";
+} from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js"; // Pinned: an unversioned URL serves whatever "latest" is.
 
 let model = null;
 let processor = null;

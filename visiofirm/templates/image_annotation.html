@@ -2458,7 +2458,7 @@
                         data-date="{{ image.date }}"
                         data-annotated="{{ 'true' if image.annotated else 'false' }}" 
                         data-preannotated="{{ 'true' if image.preannotated else 'false' }}"
-                        data-classes="{{ image.classes|join(' ') if image.classes else '' }}"
+                        data-classes='{{ (image.classes or [])|tojson }}'
                         data-annotation-count="{{ image.annotation_count }}"
                         data-class-count="{{ image.class_count }}">
                         <div class="card-checkbox">
@@ -2518,7 +2518,7 @@
                         data-date="{{ image.date }}"
                         data-annotated="{{ 'true' if image.annotated else 'false' }}" 
                         data-preannotated="{{ 'true' if image.preannotated else 'false' }}" 
-                        data-classes="{{ image.classes|join(' ') if image.classes else '' }}"
+                        data-classes='{{ (image.classes or [])|tojson }}'
                         data-annotation-count="{{ image.annotation_count }}"
                         data-class-count="{{ image.class_count }}"
                         data-annotator="{% if image_annotators.get(image.url) %}{{ image_annotators[image.url] }}{% else %}null{% endif %}">
@@ -3199,7 +3199,7 @@
                                 data-date="{{ image.date }}"
                                 data-annotated="{{ 'true' if image.annotated else 'false' }}" 
                                 data-preannotated="{{ 'true' if image.preannotated else 'false' }}"
-                                data-classes="{{ image.classes|join(' ') if image.classes else '' }}"
+                                data-classes='{{ (image.classes or [])|tojson }}'
                                 data-annotation-count="{{ image.annotation_count }}"
                                 data-class-count="{{ image.class_count }}">
                                 <td class="thumbnail-id">#{{ image.id }}</td>

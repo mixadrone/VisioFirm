@@ -97,180 +97,191 @@ async function _selectImageInternal(imgElement, index = -1) {
         }
     }
 
+    // Load the image and its labels first, without touching editor state: until the
+    // commit below, currentImageKey and annotations both still describe the old image,
+    // so a save during loading can never write image A's labels under image B.
+    const img = await loadImage(imageKey);
+    if (!img) {
+        console.error('Failed to load image:', imageKey);
+        return;
+    }
+    const {
+        statusLoaded, loadedAnnotations, loadedPreannotations, isReviewed, isUnreviewed
+    } = await fetchImageLabels(imageKey);
+
+    // Commit the switch in one synchronous step.
     if (currentImageKey) {
+        // Cache the outgoing image including edits made while the next one was loading.
+        if (isModified) dirtyImageKeys.add(currentImageKey);
+        else dirtyImageKeys.delete(currentImageKey);
         setAnnotationCache({
             ...annotationCache,
             [currentImageKey]: [...annotations]
         });
     }
+    setCurrentImageKey(imageKey);
+    syncApprovalButtons();
+    setCurrentImageIndex(Array.from(thumbnailImages).indexOf(imgElement));
+    setCurrentImage(img);
+    // Warm up Magic (SlimSAM) embeddings for the new image in the background
+    precomputeMagicEmbeddings();
 
-    const img = new Image();
-    return new Promise((resolve) => {
-        img.onload = async () => {
-            setCurrentImageKey(imageKey);
-            syncApprovalButtons();
-            setCurrentImageIndex(Array.from(thumbnailImages).indexOf(imgElement));
-            setCurrentImage(img);
-            // Warm up Magic (SlimSAM) embeddings for the new image in the background
-            precomputeMagicEmbeddings();
+    // Unsaved local edits win over the server copy; otherwise show what the server has,
+    // so saves made elsewhere (another tab or user) are not hidden by a stale cache.
+    const restoreFromCache = dirtyImageKeys.has(imageKey) &&
+        Object.prototype.hasOwnProperty.call(annotationCache, imageKey);
+    const sourceAnnotations = restoreFromCache
+        ? annotationCache[imageKey].map(anno => ({
+            ...anno,
+            type: setupType === "Oriented Bounding Box" ? 'obbox' : anno.type,
+            rotation: anno.rotation || 0,
+            isPreannotation: anno.isPreannotation || false // Preserve flag if cached
+        }))
+        : [...loadedAnnotations, ...loadedPreannotations];
+    if (restoreFromCache) console.log('Using cached annotations:', sourceAnnotations);
 
-            let loadedAnnotations = [];
-            let loadedPreannotations = [];
-            let isReviewed = false;
-            let isUnreviewed = false;
-            let statusLoaded = false;
-            try {
-                const projectName = JSON.parse(document.getElementById('app-config').textContent).projectName;
-                const imagePath = decodeURIComponent(imageKey.split('/').slice(-1)[0]);
-                console.log('Fetching annotations for:', imagePath);
-                const response = await fetch(`/annotation/get_annotations/${projectName}/${encodeURIComponent(imagePath)}`);
-                const result = await response.json();
+    setAnnotations(sourceAnnotations);
+    setSelectedAnnotation(null);
+    if (setupType === 'Classification') {
+        setSelectedLabel(sourceAnnotations.length > 0 ? sourceAnnotations[0].label : null);
+        updateClassTags(); // Refresh UI with selected label
+    } else {
+        updateTagHighlights();
+    }
 
-                if (response.ok && result.success) {
-                    statusLoaded = true;
-                    loadedAnnotations = result.annotations.map(anno => ({
-                        ...anno,
-                        type: setupType === "Oriented Bounding Box" ? 'obbox' : anno.type,
-                        rotation: anno.rotation || 0,
-                        isPreannotation: false // Flag for regular annotations
-                    }));
-                    loadedPreannotations = result.preannotations.map(preanno => ({
-                        ...preanno,
-                        type: setupType === "Oriented Bounding Box" ? 'obbox' : preanno.type,
-                        rotation: preanno.rotation || 0,
-                        confidence: preanno.confidence,
-                        isPreannotation: true // Flag for preannotations
-                    }));
-                    isReviewed = result.reviewed || false;
-                    isUnreviewed = result.unreviewed || false;
-                    console.log('Fetched Annotations:', loadedAnnotations);
-                    console.log('Fetched Preannotations:', loadedPreannotations);
-                    console.log('Reviewed:', isReviewed);
-                } else {
-                    console.error('Failed to fetch annotations:', result.error);
-                }
-            } catch (error) {
-                console.error('Error fetching annotations:', error);
-            }
-
-            // Combine into a single array
-            const allAnnotations = [...loadedAnnotations, ...loadedPreannotations];
-
-            if (setupType === 'Classification') {
-                setAnnotations(allAnnotations);
-                setSelectedAnnotation(null);
-                if (allAnnotations.length > 0) {
-                    setSelectedLabel(allAnnotations[0].label);
-                } else {
-                    setSelectedLabel(null);
-                }
-                updateClassTags(); // Refresh UI with selected label
-            } else {
-                setAnnotations(allAnnotations);
-                setSelectedAnnotation(null);
-                updateTagHighlights();
-            }
-
-            const cachedAnnotations = annotationCache[imageKey] || [];
-            if (Object.prototype.hasOwnProperty.call(annotationCache, imageKey)) {
-                const updatedCachedAnnotations = cachedAnnotations.map(anno => ({
-                    ...anno,
-                    type: setupType === "Oriented Bounding Box" ? 'obbox' : anno.type,
-                    rotation: anno.rotation || 0,
-                    isPreannotation: anno.isPreannotation || false // Preserve flag if cached
-                }));
-                if (setupType === 'Classification') {
-                    setAnnotations(updatedCachedAnnotations);
-                    setSelectedAnnotation(null);
-                    if (updatedCachedAnnotations.length > 0) {
-                        setSelectedLabel(updatedCachedAnnotations[0].label);
-                        updateClassTags();
-                    } else {
-                        setSelectedLabel(null);
-                    }
-                } else {
-                    setAnnotations(updatedCachedAnnotations);
-                    setSelectedAnnotation(null);
-                    updateTagHighlights();
-                    console.log('Using cached annotations:', updatedCachedAnnotations);
-                }
-            }
-
-            setUndoStack({
-                ...undoStack,
-                [imageKey]: undoStack[imageKey] || []
-            });
-
-            resizeCanvas();
-
-            const filename = decodeURIComponent(imageKey.split('/').pop());
-            // Try to find an image id from the thumbnail/grid DOM data attributes
-            let imageId = null;
-            try {
-                const idHolder = imgElement.closest('[data-image-id]') || document.querySelector(`.thumbnail-row[data-id="${filename}"]`) || document.querySelector(`.grid-card[data-id="${filename}"]`) || document.querySelector(`#list-table tr[data-id="${filename}"]`);
-                if (idHolder) imageId = idHolder.getAttribute('data-image-id') || null;
-            } catch (err) {
-                console.warn('Error finding image id element:', err);
-                imageId = null;
-            }
-            const isPreannotated = loadedPreannotations.length > 0;
-            const isAnnotated = !isPreannotated && !isUnreviewed && (loadedAnnotations.length > 0 || isReviewed);
-            if (statusLoaded) setImageApprovalState(imageKey, isAnnotated, isUnreviewed);
-            if (statusLoaded) updateAnnotationStatus(imageKey, isAnnotated, isPreannotated);
-
-            const statusElement = document.querySelector(`[data-id="${filename}"] .image-status`);
-            if (statusElement && statusLoaded) {
-                statusElement.textContent = isAnnotated ? 'Annotated' : (isPreannotated ? 'Pre-Annotated' : 'Not Annotated');
-                statusElement.dataset.annotated = isAnnotated ? 'true' : 'false';
-                statusElement.dataset.preannotated = isPreannotated ? 'true' : 'false';
-            }
-
-            const imageInfoText = document.querySelector('.image-info-text');
-            if (imageInfoText) {
-                if (imageId) {
-                    imageInfoText.textContent = `ID: ${imageId} | ${filename} | Resolution: ${currentImage.width}x${currentImage.height}`;
-                } else {
-                    imageInfoText.textContent = `${filename} | Resolution: ${currentImage.width}x${currentImage.height}`;
-                }
-            }
-            const jumpInput = document.getElementById('image-jump-input');
-            const jumpTotal = document.getElementById('image-jump-total');
-            const curIdx = Array.from(thumbnailImages).indexOf(imgElement);
-            if (jumpInput && curIdx >= 0) {
-                jumpInput.value = curIdx + 1;
-                jumpInput.max = thumbnailImages.length;
-            }
-            if (jumpTotal && thumbnailImages) {
-                jumpTotal.textContent = thumbnailImages.length;
-            }
-
-            updateAnnotationSummary();
-            drawImage();
-            setIsModified(false); // Clean state for newly active image
-
-            document.querySelectorAll('.thumbnail-row').forEach(row => row.classList.remove('selected'));
-            const annotationRow = document.querySelector(`.thumbnail-row[data-id="${filename}"]`);
-            if (annotationRow) {
-                annotationRow.classList.add('selected');
-                annotationRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            } else {
-                console.warn(`No thumbnail-row found with data-id: ${filename}`);
-            }
-
-            document.querySelectorAll('.grid-card').forEach(card => card.classList.remove('selected'));
-            const gridCard = imgElement.closest('.grid-card');
-            if (gridCard) gridCard.classList.add('selected');
-
-            resolve();
-        };
-
-        img.onerror = () => {
-            console.error('Failed to load image:', imageKey);
-            resolve();
-        };
-
-        img.src = imageKey;
+    setUndoStack({
+        ...undoStack,
+        [imageKey]: undoStack[imageKey] || []
     });
+
+    resizeCanvas();
+
+    const filename = decodeURIComponent(imageKey.split('/').pop());
+    // Try to find an image id from the thumbnail/grid DOM data attributes
+    let imageId = null;
+    try {
+        const idHolder = imgElement.closest('[data-image-id]') || document.querySelector(`.thumbnail-row[data-id="${filename}"]`) || document.querySelector(`.grid-card[data-id="${filename}"]`) || document.querySelector(`#list-table tr[data-id="${filename}"]`);
+        if (idHolder) imageId = idHolder.getAttribute('data-image-id') || null;
+    } catch (err) {
+        console.warn('Error finding image id element:', err);
+        imageId = null;
+    }
+    const isPreannotated = loadedPreannotations.length > 0;
+    const isAnnotated = !isPreannotated && !isUnreviewed && (loadedAnnotations.length > 0 || isReviewed);
+    if (statusLoaded) setImageApprovalState(imageKey, isAnnotated, isUnreviewed);
+    if (statusLoaded) updateAnnotationStatus(imageKey, isAnnotated, isPreannotated);
+
+    const statusElement = document.querySelector(`[data-id="${filename}"] .image-status`);
+    if (statusElement && statusLoaded) {
+        statusElement.textContent = isAnnotated ? 'Annotated' : (isPreannotated ? 'Pre-Annotated' : 'Not Annotated');
+        statusElement.dataset.annotated = isAnnotated ? 'true' : 'false';
+        statusElement.dataset.preannotated = isPreannotated ? 'true' : 'false';
+    }
+
+    const imageInfoText = document.querySelector('.image-info-text');
+    if (imageInfoText) {
+        if (imageId) {
+            imageInfoText.textContent = `ID: ${imageId} | ${filename} | Resolution: ${currentImage.width}x${currentImage.height}`;
+        } else {
+            imageInfoText.textContent = `${filename} | Resolution: ${currentImage.width}x${currentImage.height}`;
+        }
+    }
+    const jumpInput = document.getElementById('image-jump-input');
+    const jumpTotal = document.getElementById('image-jump-total');
+    const curIdx = Array.from(thumbnailImages).indexOf(imgElement);
+    if (jumpInput && curIdx >= 0) {
+        jumpInput.value = curIdx + 1;
+        jumpInput.max = thumbnailImages.length;
+    }
+    if (jumpTotal && thumbnailImages) {
+        jumpTotal.textContent = thumbnailImages.length;
+    }
+
+    updateAnnotationSummary();
+    drawImage();
+    // A restored image keeps its unsaved state so auto-save and the user still see it.
+    setIsModified(restoreFromCache);
+
+    document.querySelectorAll('.thumbnail-row').forEach(row => row.classList.remove('selected'));
+    const annotationRow = document.querySelector(`.thumbnail-row[data-id="${filename}"]`);
+    if (annotationRow) {
+        annotationRow.classList.add('selected');
+        annotationRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+        console.warn(`No thumbnail-row found with data-id: ${filename}`);
+    }
+
+    document.querySelectorAll('.grid-card').forEach(card => card.classList.remove('selected'));
+    const gridCard = imgElement.closest('.grid-card');
+    if (gridCard) gridCard.classList.add('selected');
+}
+
+// Images whose cached annotations hold edits that were never saved.
+const dirtyImageKeys = new Set();
+
+/** True when the current image or any cached image has unsaved edits. */
+export function hasUnsavedChanges() {
+    return isModified || dirtyImageKeys.size > 0;
+}
+
+/** Forget unsaved-edit state for an image (after a save or a delete). */
+export function markImageClean(imageKey) {
+    dirtyImageKeys.delete(imageKey);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', event => {
+        if (!hasUnsavedChanges()) return;
+        event.preventDefault();
+        event.returnValue = '';
+    });
+}
+
+function loadImage(src) {
+    return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+    });
+}
+
+async function fetchImageLabels(imageKey) {
+    const labels = {
+        statusLoaded: false, loadedAnnotations: [], loadedPreannotations: [],
+        isReviewed: false, isUnreviewed: false
+    };
+    try {
+        const projectName = JSON.parse(document.getElementById('app-config').textContent).projectName;
+        const imagePath = decodeURIComponent(imageKey.split('/').slice(-1)[0]);
+        console.log('Fetching annotations for:', imagePath);
+        const response = await fetch(`/annotation/get_annotations/${projectName}/${encodeURIComponent(imagePath)}`);
+        const result = await response.json();
+
+        if (response.ok && result.success) {
+            labels.statusLoaded = true;
+            labels.loadedAnnotations = result.annotations.map(anno => ({
+                ...anno,
+                type: setupType === "Oriented Bounding Box" ? 'obbox' : anno.type,
+                rotation: anno.rotation || 0,
+                isPreannotation: false // Flag for regular annotations
+            }));
+            labels.loadedPreannotations = result.preannotations.map(preanno => ({
+                ...preanno,
+                type: setupType === "Oriented Bounding Box" ? 'obbox' : preanno.type,
+                rotation: preanno.rotation || 0,
+                confidence: preanno.confidence,
+                isPreannotation: true // Flag for preannotations
+            }));
+            labels.isReviewed = result.reviewed || false;
+            labels.isUnreviewed = result.unreviewed || false;
+        } else {
+            console.error('Failed to fetch annotations:', result.error);
+        }
+    } catch (error) {
+        console.error('Error fetching annotations:', error);
+    }
+    return labels;
 }
 
 export function resizeCanvas() {
@@ -326,7 +337,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         pendingImageKey = currentImageKey;
-        const filename = pendingImageKey.split('/').pop();
+        const filename = decodeURIComponent(pendingImageKey.split('/').pop());
         singleDeleteMsg.textContent = `Are you sure you want to delete ${filename}? This action cannot be undone.`;
         singleDeleteModal.style.display = 'flex';
     });
@@ -342,7 +353,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     confirmSingleDelete.addEventListener('click', async () => {
         if (!pendingImageKey) return closeModal();
-        const filename = pendingImageKey.split('/').pop();
+        // The key is a URL path (spaces as %20); data-id holds the plain file name.
+        const filename = decodeURIComponent(pendingImageKey.split('/').pop());
         const conf = JSON.parse(document.getElementById('app-config').textContent);
         const projectName = conf.projectName;
 
@@ -359,7 +371,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({ project: projectName, images: [pendingImageKey] })
             });
             const result = await resp.json();
-            if (result.success) {
+            if (result.success && !result.deleted) {
+                alert(`${filename} was not found on the server; nothing was deleted.`);
+            } else if (result.success) {
+                markImageClean(pendingImageKey);
                 document.querySelectorAll('.grid-card, .thumbnail-row, #list-table tr').forEach(node => {
                     if (node.dataset.id === filename) node.remove();
                 });

@@ -284,8 +284,16 @@ export async function goToNextFrame(playFrame, drawTimeline) {
     await playFrame(lastFrame);
     drawTimeline();
 }
+// Callbacks of the current video. Listeners are attached once per timeline canvas and
+// always call the latest callbacks, so switching videos does not stack duplicate handlers.
+let timelineCallbacks = null;
+let timelineListenersCanvas = null;
+
 export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimelineFn, playFrameFn) {
     if (!globals.tlCanvas) return;
+    timelineCallbacks = { updateFrameFromMouseFn, drawTimelineFn, playFrameFn };
+    if (timelineListenersCanvas === globals.tlCanvas) return;
+    timelineListenersCanvas = globals.tlCanvas;
     let lastDrawTime = 0;
     const drawThrottleMs = 16; // ~60 FPS
     let lastSeekTime = 0;
@@ -306,7 +314,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
             if (now - globals.lastRightClickTime < 300 && dx < 5) {
                 // Double right click: deselect
                 globals.selectedRange = null;
-                drawTimelineFn();
+                timelineCallbacks.drawTimelineFn();
             } else {
                 // Single right click: start selecting
                 globals.isSelecting = true;
@@ -343,7 +351,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
             } else {
                 globals.selectedRange = null;
             }
-            drawTimelineFn();
+            timelineCallbacks.drawTimelineFn();
         }
         globals.isTimelineDragging = false;
         globals.seekOnDrag = false;
@@ -364,7 +372,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
         if (globals.seekOnDrag) {
             const now = Date.now();
             if (now - lastSeekTime > seekThrottleMs) {
-                updateFrameFromMouseFn(mouseX, playFrameFn); // Fire-and-forget (no await)
+                timelineCallbacks.updateFrameFromMouseFn(mouseX, timelineCallbacks.playFrameFn); // Fire-and-forget (no await)
                 lastSeekTime = now;
             }
         }
@@ -377,7 +385,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
         const now = Date.now();
         if (globals.isTimelineDragging || globals.seekOnDrag || globals.isSelecting) {
             if (now - lastDrawTime > drawThrottleMs) {
-                drawTimelineFn();
+                timelineCallbacks.drawTimelineFn();
                 lastDrawTime = now;
             }
         }
@@ -406,7 +414,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
             }
         }
         const frameNum = globals.frames[closestIndex].frame_number || closestIndex;
-        playFrameFn(frameNum); // Fire-and-forget
+        timelineCallbacks.playFrameFn(frameNum); // Fire-and-forget
     });
 
     // Wheel (unchanged)
@@ -431,7 +439,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
             globals.timelineOffset -= (mouseX - globals.timelineOffset) * (newZoom / oldZoom - 1);
             globals.timelineZoom = newZoom;
             clampTimelineOffset();
-            drawTimelineFn();
+            timelineCallbacks.drawTimelineFn();
         } else {
             globals.timelineVerticalOffset -= e.deltaY * sensitivity;
             let minOffset = availableClassHeight - totalClassHeight;
@@ -441,7 +449,7 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
             } else {
                 globals.timelineVerticalOffset = Math.min(maxOffset, Math.max(minOffset, globals.timelineVerticalOffset));
             }
-            drawTimelineFn();
+            timelineCallbacks.drawTimelineFn();
         }
     });
 
@@ -450,6 +458,6 @@ export function setupTimelineEventListeners(updateFrameFromMouseFn, drawTimeline
         globals.timelineZoom = 1; 
         globals.timelineOffset = 0; 
         globals.timelineVerticalOffset = 0; 
-        drawTimelineFn(); 
+        timelineCallbacks.drawTimelineFn(); 
     });
 }

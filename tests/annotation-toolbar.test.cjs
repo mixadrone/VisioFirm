@@ -24,6 +24,7 @@ function fixture() {
         window: { addEventListener(type, listener) { windowListeners[type] = listener; } },
         drawImage() {}, resetView() {}, updateAnnotationSummary() {},
         toImageCoords: (x, y) => ({ x, y }), setHoveredAnnotation() {},
+        precomputeMagicEmbeddings() {}, // imported from sam.js
         testCanvas: canvas,
     });
     const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, '../visiofirm/static/js', file), 'utf8')

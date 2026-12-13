@@ -37,6 +37,7 @@ test('all box handles resize with either button in Rect and Select at multiple z
     for (const mode of ['rect', 'select']) for (const zoom of [1, 9]) for (const button of [0,2]) {
         for (const [x,y,dx,dy] of handles) {
             const f = fixture(mode, zoom);
+            f.down(150,150); f.up(); // Handles exist only on the selected object (AGENTS.md §8).
             f.down(x,y,button);
             assert.equal(f.run('isModified'), false);
             f.move(x+dx,y+dy);
@@ -97,6 +98,7 @@ test('rotated OBB body hit testing uses inverse rotation and corners resize', ()
     assert.equal(f.c.isPointInAnnotation({x:260*4,y:180*4},f.annotation),true);
     assert.equal(f.c.isPointInAnnotation({x:260*4,y:60*4},f.annotation),false);
     const corner = f.c.getRotatedCorners(f.annotation)[0];
+    f.down(200,120); f.up(); // Select first: handles exist only on the selected object.
     f.down(corner.x,corner.y); f.move(corner.x-10,corner.y-10); f.up();
     assert.ok(f.annotation.width>200);
     assert.equal(f.run('undoStack.test.length'),1);

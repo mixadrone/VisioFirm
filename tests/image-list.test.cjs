@@ -158,3 +158,31 @@ test('pending predictions override old approval in filters and sorting', () => {
     f.context.refreshImageList();
     assert.deepEqual(f.names(), ['img_1.jpg']);
 });
+
+test('class filter keeps class names with spaces intact', () => {
+    const f = fixture();
+    for (const rows of Object.values(f.groups)) {
+        rows.find(row => row.dataset.id === 'img_1.jpg').dataset.classes = JSON.stringify(['traffic light']);
+        rows.find(row => row.dataset.id === 'img_2.jpg').dataset.classes = JSON.stringify(['traffic']);
+        rows.find(row => row.dataset.id === 'img_10.jpg').dataset.classes = 'light car'; // legacy markup
+    }
+    f.context.toggleClassFilter('traffic light');
+    assert.deepEqual(f.names(), ['img_1.jpg']);
+    f.context.clearClassFilters();
+    f.context.toggleClassFilter('car');
+    assert.deepEqual(f.names(), ['img_10.jpg']);
+});
+
+test('name search hides rows like other filters and unchecks them for bulk actions', () => {
+    const f = fixture();
+    f.context.setNameSearch('  IMG_1 ');
+    assert.deepEqual(f.names(), ['img_1.jpg', 'img_10.jpg']);
+    for (const rows of Object.values(f.groups)) {
+        assert.deepEqual(rows.filter(row => !row.hidden).map(row => row.dataset.id), ['img_1.jpg', 'img_10.jpg']);
+        assert.ok(rows.filter(row => row.hidden).every(row => !row.checkbox.checked));
+    }
+    f.context.filterImages('annotated');
+    assert.deepEqual(f.names(), ['img_1.jpg']);
+    f.context.setNameSearch('');
+    assert.deepEqual(f.names(), ['img_1.jpg']);
+});

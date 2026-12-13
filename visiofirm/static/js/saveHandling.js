@@ -1,6 +1,5 @@
 import { annotationCache, currentImageKey, annotations, confidenceThreshold, setIsModified, isModified, isAdvanceAfterSaveEnabled } from './globals.js';
-import { saveCacheToStorage } from './storageHandling.js';
-import { updateAnnotationSummary } from './imageHandling.js';
+import { updateAnnotationSummary, markImageClean } from './imageHandling.js';
 import { navigateImage } from './viewManagement.js';
 import { polygonArea } from './annotationCore.js';
 
@@ -188,12 +187,16 @@ async function performSave(isAutoSave, updateAnnotationStatus) {
 
         // Commit locally only after success, without overwriting edits made during the request.
         if (currentImageKey === savedImageKey && JSON.stringify(annotations) === originalAnnotations) {
+            // Keep the same objects (only drop hidden low-confidence predictions) so the
+            // current selection and handles still point at live annotations.
+            const kept = annotations.filter(anno => !anno.isPreannotation || anno.confidence >= confidenceThreshold);
+            kept.forEach(anno => { anno.isPreannotation = false; });
             annotations.length = 0;
-            annotations.push(...filteredAnnotations);
-            annotationCache[savedImageKey] = [...filteredAnnotations];
+            annotations.push(...kept);
+            annotationCache[savedImageKey] = [...kept];
+            markImageClean(savedImageKey);
             setIsModified(false);
             updateAnnotationSummary();
-            saveCacheToStorage();
         }
         setImageApprovalState(savedImageKey, approve, !approve);
         if (typeof statusFn === 'function') statusFn(savedImageKey, approve);

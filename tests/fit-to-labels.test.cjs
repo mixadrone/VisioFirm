@@ -23,6 +23,9 @@ function fixture(annotations = []) {
         getResolvedAnnotationStyle: () => ({ strokeColor: '#fff', fillColor: '#fff', strokeWidth: 1, fillOpacity: 0 }),
         classColors: {}, gridEnabled: false, currentAnnotation: null, selectedAnnotation: null,
         isDrawing: false, isModified: false, requestAnimationFrame() {},
+        // Imported from globals.js by annotationDrawing.js.
+        isAnnotationSelected: () => false, selectedAnnotations: [], isSelectingMarquee: false,
+        marqueeRect: null, selectedPointIndex: -1, gridSize: 50,
     });
     vm.runInContext(source('annotationCore.js'), context);
     vm.runInContext(source('annotationDrawing.js'), context);
@@ -141,19 +144,19 @@ test('canvas resizing applies the preference using current annotations', () => {
     assert.equal(c.viewport.zoom, 0.45);
 });
 
-test('image switching fits after asynchronous loading and cache restoration without saving', async () => {
+function switchingFixture(statuses = [], fetch = null) {
     const c = fixture();
-    const statuses = [];
     Object.assign(c, {
         currentImageKey: null, annotationCache: {}, undoStack: {}, isFitToLabelsEnabled: true,
         isAutoSaveEnabled: true, console: { log() {}, warn() {}, error() {} }, URL,
         window: { location: { href: 'http://localhost/' } },
         getComputedStyle: () => ({}),
         updateTagHighlights() {}, updateAnnotationStatus(...args) { statuses.push(args); }, updateClassTags() {},
+        precomputeMagicEmbeddings() {}, // imported from sam.js
         setImageApprovalState() {}, syncApprovalButtons() {}, async waitForApprovalOperation() {},
         executeSave() { assert.fail('Fitting must not trigger auto-save'); },
-        fetch: async () => ({ ok: true, json: async () => ({ success: true, reviewed: true, annotations: [],
-            preannotations: [rect(900, 450, 100, 50, { confidence: 0.9 })] }) }),
+        fetch: fetch || (async () => ({ ok: true, json: async () => ({ success: true, reviewed: true, annotations: [],
+            preannotations: [rect(900, 450, 100, 50, { confidence: 0.9 })] }) })),
         Image: class {
             constructor() { this.width = 2000; this.height = 1000; }
             set src(value) { queueMicrotask(() => this.onload()); }
@@ -173,17 +176,54 @@ test('image switching fits after asynchronous loading and cache restoration with
     const first = thumbnail('a'), second = thumbnail('b');
     c.thumbnailImages = [first, second];
     vm.runInContext(source('imageHandling.js'), c);
+    return { c, first, second };
+}
+
+test('image switching fits after asynchronous loading and cache restoration without saving', async () => {
+    const statuses = [];
+    const { c, first, second } = switchingFixture(statuses);
     await c.selectImage(first);
     assert.deepEqual(statuses[0], ['/images/a.jpg', false, true]);
     assert.equal(c.viewport.zoom, 9);
     assert.equal(c.annotations[0].isPreannotation, true);
     assert.equal(c.isModified, false);
+    // An unsaved edit (auto-save off) is cached and restored together with its dirty flag.
+    c.isAutoSaveEnabled = false;
     c.annotations = [rect(700, 400, 300, 100)];
+    c.isModified = true;
     await c.selectImage(second);
     assert.equal(c.viewport.zoom, 9);
+    assert.equal(c.isModified, false);
+    assert.equal(c.hasUnsavedChanges(), true);
     await c.selectImage(first);
     assert.equal(c.viewport.zoom, 3);
     assert.equal(c.annotations[0].width, 300);
     assert.equal(c.selectedAnnotation, null);
-    assert.equal(c.isModified, false);
+    assert.equal(c.isModified, true);
+    // A clean image is reloaded from the server instead of a stale cache.
+    c.isModified = false;
+    await c.selectImage(second);
+    await c.selectImage(first);
+    assert.equal(c.annotations[0].isPreannotation, true);
+    assert.equal(c.hasUnsavedChanges(), false);
+});
+
+test('while the next image loads, key and annotations still describe the previous image', async () => {
+    let release;
+    const gate = new Promise(done => { release = done; });
+    const { c, first, second } = switchingFixture([], async url => {
+        if (url.endsWith('/b.jpg')) await gate;
+        return { ok: true, json: async () => ({ success: true, annotations: [], preannotations: [] }) };
+    });
+    await c.selectImage(first);
+    c.annotations = [rect(10, 10, 20, 20)];
+    const switching = c.selectImage(second);
+    await new Promise(done => setTimeout(done, 0));
+    // A save here would write these labels; they must belong to the image that is still shown.
+    assert.equal(c.currentImageKey, '/images/a.jpg');
+    assert.equal(c.annotations[0].width, 20);
+    release();
+    await switching;
+    assert.equal(c.currentImageKey, '/images/b.jpg');
+    assert.equal(c.annotations.length, 0);
 });

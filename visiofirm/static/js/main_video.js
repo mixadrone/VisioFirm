@@ -1295,7 +1295,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 };
 
                 video.onerror = e => {
-                    if (!resolved) reject(new Error('Thumbnail error: ' + (e.target ? e.target.error.message || e.target.error.code : 'Unknown')));
+                    const error = e?.target?.error;
+                    if (!resolved) reject(new Error('Thumbnail error: ' + (error ? error.message || error.code : 'Unknown')));
                 };
 
                 // fallback: if `seeked` never fires, resolve anyway
@@ -1313,7 +1314,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }, 2000);
             });
         });
-        await Promise.all(thumbPromises);
+        // One broken video must not stop the rest of the page from initialising.
+        const results = await Promise.allSettled(thumbPromises);
+        results.filter(r => r.status === 'rejected').forEach(r => console.warn('Video thumbnail failed:', r.reason));
     }
 
     if (videoItems) {
