@@ -41,7 +41,7 @@ class VFImagePlot:
     Args:
         project: Project instance.
         image_id: Optional DB image_id (int).
-        image_name: Optional filename (str; fuzzy match).
+        image_name: Optional filename (str; exact file-name match, case-insensitive).
         output_path: Optional path to save PNG.
         show: If True and no output_path, plt.show() (blocks).
     """
@@ -66,19 +66,19 @@ class VFImagePlot:
     def _load_image_and_annotations(self):
         """Load image and annotations."""
         import sqlite3
-        with sqlite3.connect(self.project.db_path) as conn:
+        from contextlib import closing
+        with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
             cursor = conn.cursor()
             if self.image_id:
                 cursor.execute('SELECT absolute_path, width, height FROM Images WHERE image_id = ?', (self.image_id,))
                 result = cursor.fetchone()
             else:
-                base = os.path.splitext(self.image_name)[0] if self.image_name else ''
-                cursor.execute('SELECT image_id, absolute_path, width, height FROM Images WHERE absolute_path LIKE ?', (f'%{base}%',))
-                result = cursor.fetchone()
-                if result:
-                    self.image_id = result[0]
-                else:
+                found_id, _ = self.project.find_image_by_name(self.image_name or '')
+                if found_id is None:
                     raise ValueError(f"Image not found: id={self.image_id}, name={self.image_name}")
+                self.image_id = found_id
+                cursor.execute('SELECT image_id, absolute_path, width, height FROM Images WHERE image_id = ?', (found_id,))
+                result = cursor.fetchone()
             if not result:
                 raise ValueError(f"Image not found")
             self.abs_path, self.img_w, self.img_h = result[1], result[2], result[3]

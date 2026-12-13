@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from passlib.context import CryptContext
 from visiofirm.config import get_cache_folder
 import os
@@ -12,7 +13,7 @@ def get_db_path():
 
 def init_db():
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS users (
@@ -48,7 +49,7 @@ def init_db():
 def create_user(first_name, last_name, username, email, password, company="", role="user"):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         password_hash = pwd_context.hash(password)
         try:
@@ -64,7 +65,7 @@ def create_user(first_name, last_name, username, email, password, company="", ro
 def update_user(user_id, updates):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         try:
             if 'password' in updates:
@@ -85,7 +86,7 @@ def generate_api_key(user_id):
     init_db()
     db_path = get_db_path()
     api_key = secrets.token_urlsafe(32)
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         try:
             cursor.execute('''
@@ -99,7 +100,7 @@ def generate_api_key(user_id):
 def get_user_by_username(username):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT id, username, password_hash, first_name, last_name, email, company, api_key, role
@@ -110,7 +111,7 @@ def get_user_by_username(username):
 def get_user_by_email(email):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT id, username, password_hash, first_name, last_name, email, company, api_key, role
@@ -121,7 +122,7 @@ def get_user_by_email(email):
 def get_user_by_id(user_id):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT id, username, password_hash, first_name, last_name, email, company, api_key, role
@@ -132,7 +133,7 @@ def get_user_by_id(user_id):
 def get_user_by_api_key(api_key):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT id, username, password_hash, first_name, last_name, email, company, api_key, role
@@ -143,7 +144,7 @@ def get_user_by_api_key(api_key):
 def get_all_users() -> List[Dict[str, Any]]:
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT id, username, first_name, last_name, email, company, role
@@ -167,7 +168,7 @@ def get_all_users() -> List[Dict[str, Any]]:
 def delete_user(user_id: int) -> bool:
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('DELETE FROM user_projects WHERE user_id = ?', (user_id,))
         cursor.execute('DELETE FROM users WHERE id = ?', (user_id,))
@@ -177,7 +178,7 @@ def delete_user(user_id: int) -> bool:
 def get_user_projects(user_id: int) -> List[str]:
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT project_name FROM user_projects WHERE user_id = ?
@@ -187,7 +188,7 @@ def get_user_projects(user_id: int) -> List[str]:
 def set_user_projects(user_id: int, project_names: List[str]):
     init_db()
     db_path = get_db_path()
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         cursor = conn.cursor()
         cursor.execute('DELETE FROM user_projects WHERE user_id = ?', (user_id,))
         for p in project_names:

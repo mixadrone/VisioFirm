@@ -9,7 +9,8 @@ import json
 from visiofirm.config import PROJECTS_FOLDER, TMP_FOLDER
 from visiofirm.projects import VFProjects
 from visiofirm.review_status import ANNOTATED_SQL, APPROVED_SQL, set_image_approval
-from visiofirm.models.project import Project 
+from visiofirm.models.project import Project
+from visiofirm.utils.file_utils import safe_filename
 from visiofirm.models.user import get_user_by_id
 from visiofirm.preannotator import VFPreAnnotator
 from visiofirm.blindtrust import VFBlindTrust
@@ -19,12 +20,12 @@ from visiofirm.imageremover import VFImageRemover
 from visiofirm.tracker import VFTracker
 import logging
 import sqlite3
-from werkzeug.utils import secure_filename
 from typing import Optional
 import tempfile
 from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import unquote
 import math
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -536,12 +537,11 @@ async def get_annotations(
             
             if not image_id:
                 filename = os.path.basename(image_path)
-                cursor.execute('SELECT image_id, absolute_path FROM Images WHERE absolute_path LIKE ?', (f'%{filename}',))
-                image_id = cursor.fetchone()
-                if image_id:
-                    logger.info(f"Found image by filename match: {filename} -> {image_id[1]}")
-                    absolute_image_path = image_id[1]
-                    image_id = (image_id[0],)
+                found_id, found_path = project.find_image_by_name(filename)
+                if found_id is not None:
+                    logger.info(f"Found image by filename match: {filename} -> {found_path}")
+                    absolute_image_path = found_path
+                    image_id = (found_id,)
                 else:
                     available_paths = [row[1] for row in all_images]
                     logger.warning(f"No image_id found for path: {absolute_image_path} or filename: {filename} in project {project_name}. Available paths: {available_paths}")
@@ -628,7 +628,7 @@ async def save_annotations(
 
         project_path = os.path.join(PROJECTS_FOLDER, project_name)
         project = Project(project_name, "", "", project_path)
-        absolute_image_path = os.path.abspath(os.path.join(PROJECTS_FOLDER, project_name, 'images', secure_filename(image_filename)))
+        absolute_image_path = os.path.abspath(os.path.join(PROJECTS_FOLDER, project_name, 'images', safe_filename(image_filename)))
         logger.info(f"Looking up image with absolute path: {absolute_image_path}")
 
         with closing(sqlite3.connect(project.db_path)) as conn, conn:
@@ -651,12 +651,11 @@ async def save_annotations(
             # Fallback 2: Filename match (last resort)
             if not image_id:
                 filename = os.path.basename(image_filename)
-                cursor.execute('SELECT image_id, absolute_path FROM Images WHERE absolute_path LIKE ?', (f'%{filename}',))
-                result = cursor.fetchone()
-                if result:
-                    logger.info(f"Found image by filename match: {filename} -> {result[1]}")
-                    absolute_image_path = result[1]
-                    image_id = (result[0],)
+                found_id, found_path = project.find_image_by_name(filename)
+                if found_id is not None:
+                    logger.info(f"Found image by filename match: {filename} -> {found_path}")
+                    absolute_image_path = found_path
+                    image_id = (found_id,)
 
             # If still not found, try to add if file exists (original behavior)
             if not image_id:
@@ -730,10 +729,11 @@ async def save_annotations(
                         continue
 
                     cursor.execute('''
-                        INSERT INTO Annotations (image_id, type, class_name, x, y, width, height, rotation, segmentation)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO Annotations (image_id, user_id, type, class_name, x, y, width, height, rotation, segmentation)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ''', (
                         image_id,
+                        current_user.id,
                         anno_type,
                         anno.get('category_name') or anno.get('label'),
                         x,
@@ -748,6 +748,7 @@ async def save_annotations(
 
             if approve:
                 set_image_approval(conn, image_id, True)
+                cursor.execute('UPDATE ReviewedImages SET user_id = ? WHERE image_id = ?', (current_user.id, image_id))
 
             conn.commit()
             logger.info(f"Saved {saved_count} annotations for {absolute_image_path} (approve={approve})")
@@ -794,7 +795,7 @@ async def save_video_frame_annotations(
         project = Project(project_name, "", "", project_path)
         setup_type = project.get_setup_type()
 
-        with sqlite3.connect(project.db_path) as conn:
+        with closing(sqlite3.connect(project.db_path)) as conn, conn:
             cursor = conn.cursor()
             
             # Get video details (path, fps, w/h) for potential creation
@@ -930,7 +931,8 @@ async def delete_images(
         # Progress bar for deletion
         with tqdm(total=len(image_urls), desc=f"Deleting images from {project_name}", unit="img", leave=False) as del_pbar:
             for image_url in image_urls:
-                image_name = os.path.basename(image_url)  # Extract filename
+                # Clients send URL paths, so "my pic.jpg" arrives as "my%20pic.jpg".
+                image_name = unquote(os.path.basename(image_url))
                 remover = VFImageRemover(proj, image_name=image_name)
                 if remover.remove():
                     deleted_count += 1
@@ -1237,7 +1239,7 @@ async def get_frames(
         raw_frames = project.get_frames_for_video(video_id)
         
         # Fetch FPS from Videos table for timestamp calculation
-        with sqlite3.connect(project.db_path) as conn:
+        with closing(sqlite3.connect(project.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT fps FROM Videos WHERE video_id = ?', (video_id,))
             fps_result = cursor.fetchone()

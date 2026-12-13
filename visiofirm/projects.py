@@ -45,11 +45,12 @@ import gc
 import stat
 from werkzeug.utils import secure_filename
 import sqlite3
+from contextlib import closing
 
 from visiofirm.config import PROJECTS_FOLDER, VALID_IMAGE_EXTENSIONS, VALID_VIDEO_EXTENSIONS, VALID_SETUP_TYPES, get_cache_folder
 from visiofirm.models.user import init_db 
 from visiofirm.models import Project
-from visiofirm.utils.file_utils import is_valid_image
+from visiofirm.utils.file_utils import is_valid_image, safe_filename
 import logging
 
 # Global init for users DB if using API standalone
@@ -137,7 +138,7 @@ def process_local_data_path(project, source_path, class_list):
                     images_path = os.path.join(os.path.dirname(project.db_path), 'images')
                     os.makedirs(images_path, exist_ok=True)
                     filename = os.path.basename(source_path)
-                    final_path = os.path.join(images_path, secure_filename(filename))
+                    final_path = os.path.join(images_path, safe_filename(filename))
                     if not os.path.exists(final_path):
                         shutil.copy2(source_path, final_path)
                     project.add_image(final_path)
@@ -168,7 +169,7 @@ def process_local_data_path(project, source_path, class_list):
             for img_path in image_paths:
                 if is_valid_image(img_path):
                     filename = os.path.basename(img_path)
-                    final_path = os.path.join(images_path, secure_filename(filename))
+                    final_path = os.path.join(images_path, safe_filename(filename))
                     if not os.path.exists(final_path):
                         shutil.copy2(img_path, final_path)
                     added_images.append(os.path.abspath(final_path))
@@ -188,7 +189,7 @@ def process_local_data_path(project, source_path, class_list):
                 video_paths = [f for f in all_files if os.path.splitext(f)[1].lower() in VALID_VIDEO_EXTENSIONS]
                 for vid_path in video_paths:
                     filename = os.path.basename(vid_path)
-                    final_path = os.path.join(videos_path, secure_filename(filename))
+                    final_path = os.path.join(videos_path, safe_filename(filename))
                     if not os.path.exists(final_path):
                         shutil.copy2(vid_path, final_path)
                     video_id = project.add_video(final_path)
@@ -244,7 +245,7 @@ class VFProjects:
                 creation_date = None
                 if os.path.exists(db_path):
                     try:
-                        with sqlite3.connect(db_path) as conn:
+                        with closing(sqlite3.connect(db_path)) as conn, conn:
                             cursor = conn.cursor()
                             cursor.execute('SELECT creation_date FROM Project_Configuration WHERE project_name = ?', (project_name,))
                             result = cursor.fetchone()
@@ -354,7 +355,7 @@ class VFProjects:
         classes = project.get_classes()
 
         # Description from DB
-        with sqlite3.connect(project.db_path) as conn:
+        with closing(sqlite3.connect(project.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT description FROM Project_Configuration WHERE project_name = ?', (name,))
             description = cursor.fetchone()[0] or ''

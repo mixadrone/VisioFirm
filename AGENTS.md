@@ -99,7 +99,8 @@ Each project maintains an independent SQLite database (`config.db`):
    * All code comments and docstrings MUST be in **English**.
    * User communication MUST be in **Ukrainian**.
 2. **Windows SQLite Locking**:
-   * Always close database connections explicitly or use context managers (`with sqlite3.connect(...) as conn:`). Windows locks open files, preventing project deletion or folder manipulation.
+   * Always close database connections: use `with closing(sqlite3.connect(...)) as conn, conn:` (`from contextlib import closing`). A bare `with sqlite3.connect(...) as conn:` only commits or rolls back — it does NOT close the connection. Windows locks open files, preventing project deletion or folder manipulation.
+   * Never use a cursor or connection after its `with` block ends: the connection is closed there.
 3. **MCP Tool Restrictions**:
    * Use Google Drive / context7 MCP tools ONLY when working specifically on Google Drive tasks.
 4. **Tiling Workflow for High-Res Imagery**:

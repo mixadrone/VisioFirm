@@ -1,5 +1,7 @@
 import json
 import os
+import hashlib
+import unicodedata
 import yaml
 from rapidfuzz.distance import Levenshtein
 from PIL import Image
@@ -8,6 +10,38 @@ import logging
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+_WINDOWS_RESERVED_NAMES = {
+    'CON', 'PRN', 'AUX', 'NUL',
+    *(f'COM{i}' for i in range(1, 10)),
+    *(f'LPT{i}' for i in range(1, 10)),
+}
+
+
+def safe_filename(filename, fallback=True):
+    """Return a file name that is safe to join onto a directory.
+
+    Behaves like ``werkzeug.utils.secure_filename`` for ASCII names, so files
+    imported before this function existed keep the same stored names, but keeps
+    non-ASCII letters and digits (e.g. Cyrillic) instead of dropping them.
+    When nothing usable remains, returns a stable hash-based name if
+    ``fallback`` is true, otherwise an empty string.
+    """
+    original = str(filename)
+    filename = unicodedata.normalize('NFC', str(filename))
+    for sep in (os.sep, os.path.altsep, '/', '\\'):
+        if sep:
+            filename = filename.replace(sep, ' ')
+    filename = '_'.join(filename.split())
+    filename = ''.join(ch for ch in filename if ch.isalnum() or ch in '_.-')
+    filename = filename.strip('._')
+    if filename and filename.split('.')[0].upper() in _WINDOWS_RESERVED_NAMES:
+        filename = f'_{filename}'
+    if not filename and fallback and original:
+        digest = hashlib.sha1(original.encode('utf-8', 'surrogatepass')).hexdigest()[:12]
+        filename = f'file_{digest}'
+    return filename
+
 
 def is_valid_image(file_path):
     """Verify if the file is a valid image."""

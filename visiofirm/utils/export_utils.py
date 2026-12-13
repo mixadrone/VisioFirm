@@ -4,6 +4,7 @@ import json
 import yaml
 import math
 import sqlite3
+from contextlib import closing
 import os
 from datetime import datetime
 import random
@@ -52,7 +53,7 @@ def generate_coco_export(project, splits, setup_type, project_name, project_desc
             annotation_id = 1
            
             for img_path in split_images:
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT image_id, width, height FROM Images WHERE absolute_path = ?', (img_path,))
                     image_id, width, height = cursor.fetchone()
@@ -153,7 +154,7 @@ def generate_yolo_export(project, splits, setup_type, project_name, project_desc
                     zip_file.writestr(f'{split_name}/images/{os.path.basename(img_path)}', f.read())
                
                 # Process annotations
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT image_id, width, height FROM Images WHERE absolute_path = ?', (img_path,))
                     image_id, img_width, img_height = cursor.fetchone()
@@ -236,7 +237,7 @@ def generate_pascal_voc_export(project, splits, setup_type):
                     zip_file.writestr(f'VOC2007/JPEGImages/{os.path.basename(img_path)}', f.read())
                
                 # Create annotation XML
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT image_id, width, height FROM Images WHERE absolute_path = ?', (img_path,))
                     image_id, img_width, img_height = cursor.fetchone()
@@ -316,7 +317,7 @@ def generate_classification_labels(project, splits, output_format='csv'):
             if output_format == 'csv':
                 csv_lines = ["image_id,image_name,class_name"]
                 for img_path in split_images:
-                    with sqlite3.connect(project.db_path) as conn:
+                    with closing(sqlite3.connect(project.db_path)) as conn, conn:
                         cursor = conn.cursor()
                         cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (img_path,))
                         result = cursor.fetchone()
@@ -328,7 +329,7 @@ def generate_classification_labels(project, splits, output_format='csv'):
                 zip_file.writestr(f'annotation/{split_name}.csv', "\n".join(csv_lines))
             elif output_format == 'txt':
                 for img_path in split_images:
-                    with sqlite3.connect(project.db_path) as conn:
+                    with closing(sqlite3.connect(project.db_path)) as conn, conn:
                         cursor = conn.cursor()
                         cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (img_path,))
                         image_id = cursor.fetchone()[0]
@@ -340,7 +341,7 @@ def generate_classification_labels(project, splits, output_format='csv'):
             elif output_format == 'json':
                 data = []
                 for img_path in split_images:
-                    with sqlite3.connect(project.db_path) as conn:
+                    with closing(sqlite3.connect(project.db_path)) as conn, conn:
                         cursor = conn.cursor()
                         cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (img_path,))
                         image_id = cursor.fetchone()[0]
@@ -370,7 +371,7 @@ def generate_csv_export(project, splits, setup_type):
                 header = "image_id,image_name,class_name"
                 csv_lines.append(header)
                 for img_path in split_images:
-                    with sqlite3.connect(project.db_path) as conn:
+                    with closing(sqlite3.connect(project.db_path)) as conn, conn:
                         cursor = conn.cursor()
                         cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (img_path,))
                         image_id = cursor.fetchone()[0]
@@ -382,7 +383,7 @@ def generate_csv_export(project, splits, setup_type):
                 header = "image_id,image_name,class_name,x,y,width,height" if setup_type != "Oriented Bounding Box" else "image_id,image_name,class_name,xc,yc,dx,dy,angle"
                 csv_lines.append(header)
                 for img_path in split_images:
-                    with sqlite3.connect(project.db_path) as conn:
+                    with closing(sqlite3.connect(project.db_path)) as conn, conn:
                         cursor = conn.cursor()
                         cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (img_path,))
                         image_id = cursor.fetchone()[0]
@@ -432,7 +433,7 @@ def generate_mask_export(project, splits):
                     zip_file.writestr(f'{split_name}/images/{os.path.basename(img_path)}', f.read())
                 
                 # Create binary mask
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT image_id, width, height FROM Images WHERE absolute_path = ?', (img_path,))
                     image_id, width, height = cursor.fetchone()

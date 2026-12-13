@@ -128,7 +128,8 @@ class VFExporter:
     def _get_description(self) -> str:
         """Fetch project description from DB."""
         import sqlite3
-        with sqlite3.connect(self.project.db_path) as conn:
+        from contextlib import closing
+        with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT description FROM Project_Configuration WHERE project_name = ?', (self.project_name,))
             return cursor.fetchone()[0] or ''
@@ -136,7 +137,8 @@ class VFExporter:
     def _get_annotated_images(self) -> List[str]:
         """Get annotated images (all or selected)."""
         import sqlite3
-        with sqlite3.connect(self.project.db_path) as conn:
+        from contextlib import closing
+        with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('''
                 SELECT DISTINCT i.absolute_path
@@ -165,10 +167,10 @@ class VFExporter:
                 self.extract_frames, self.semantic
             )
         else:
-            if self.setup_type == "Classification":
-                return generate_classification_labels(self.project, self._get_annotated_images(), output_format=self.format.lower())
             annotated_images = self._get_annotated_images()
             splits = split_images(annotated_images, self.split_choices, self.split_ratios)
+            if self.setup_type == "Classification":
+                return generate_classification_labels(self.project, splits, output_format=self.format.lower())
             if self.format == 'COCO':
                 return generate_coco_export(self.project, splits, self.setup_type, self.project_name, self.project_description)
             elif self.format == 'YOLO':

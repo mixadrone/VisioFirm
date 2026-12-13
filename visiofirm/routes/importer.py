@@ -13,7 +13,7 @@ from visiofirm.models import Project
 from visiofirm.config import PROJECTS_FOLDER, VALID_IMAGE_EXTENSIONS, VALID_VIDEO_EXTENSIONS, VALID_SETUP_TYPES, get_cache_folder
 # Direct imports to break circular dependency
 from visiofirm.projects import VFProjects, extract_archive, generate_unique_project_name, ensure_unique_project_name
-from visiofirm.utils import CocoAnnotationParser, YoloAnnotationParser, NameMatcher, is_valid_image
+from visiofirm.utils import CocoAnnotationParser, YoloAnnotationParser, NameMatcher, is_valid_image, safe_filename
 import logging
 import hashlib
 from shutil import copyfileobj
@@ -56,7 +56,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                     continue
         if ext in VALID_IMAGE_EXTENSIONS:
             if is_valid_image(file_path):
-                final_path = os.path.join(images_path, secure_filename(filename))
+                final_path = os.path.join(images_path, safe_filename(filename))
                 if os.path.basename(final_path).casefold() not in existing_image_names:
                     lock_path = final_path + '.lock'
                     with FileLock(lock_path):
@@ -91,7 +91,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                                     os.remove(src_path)
                                     continue
                                 elif file_ext in VALID_VIDEO_EXTENSIONS:
-                                    final_path = os.path.join(videos_path, secure_filename(fname))
+                                    final_path = os.path.join(videos_path, safe_filename(fname))
                                     if not os.path.exists(final_path):
                                         lock_path = final_path + '.lock'
                                         with FileLock(lock_path):
@@ -106,7 +106,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                                     continue
                                 elif file_ext in VALID_IMAGE_EXTENSIONS:
                                     if is_valid_image(src_path):
-                                        final_path = os.path.join(images_path, secure_filename(fname))
+                                        final_path = os.path.join(images_path, safe_filename(fname))
                                         if os.path.basename(final_path).casefold() not in existing_image_names:
                                             lock_path = final_path + '.lock'
                                             with FileLock(lock_path):
@@ -120,7 +120,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                                     else:
                                         logger.warning(f"Skipping corrupted image from archive: {fname}")
                                 elif file_ext in annotation_extensions:
-                                    dest_path = os.path.join(temp_upload_dir, secure_filename(fname))
+                                    dest_path = os.path.join(temp_upload_dir, safe_filename(fname))
                                     lock_path = dest_path + '.lock'
                                     with FileLock(lock_path):
                                         shutil.move(src_path, dest_path)
@@ -129,7 +129,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                             # No setup_type: original behavior
                             if file_ext in VALID_IMAGE_EXTENSIONS:
                                 if is_valid_image(src_path):
-                                    final_path = os.path.join(images_path, secure_filename(fname))
+                                    final_path = os.path.join(images_path, safe_filename(fname))
                                     if os.path.basename(final_path).casefold() not in existing_image_names:
                                         lock_path = final_path + '.lock'
                                         with FileLock(lock_path):
@@ -143,7 +143,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                                 else:
                                     logger.warning(f"Skipping corrupted image from archive: {fname}")
                             elif file_ext in annotation_extensions:
-                                dest_path = os.path.join(temp_upload_dir, secure_filename(fname))
+                                dest_path = os.path.join(temp_upload_dir, safe_filename(fname))
                                 lock_path = dest_path + '.lock'
                                 with FileLock(lock_path):
                                     shutil.move(src_path, dest_path)
@@ -158,7 +158,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                 os.remove(file_path)
                 shutil.rmtree(extract_path, ignore_errors=True)
         elif ext in VALID_VIDEO_EXTENSIONS and videos_path:
-            final_path = os.path.join(videos_path, secure_filename(filename))
+            final_path = os.path.join(videos_path, safe_filename(filename))
             if not os.path.exists(final_path):
                 lock_path = final_path + '.lock'
                 with FileLock(lock_path):
@@ -183,7 +183,7 @@ def _process_temp_upload_dir(images_path, temp_upload_dir, videos_path: Optional
                 continue
             if file_ext in annotation_extensions:
                 src_path = os.path.join(root, fname)
-                dest_path = os.path.join(temp_upload_dir, secure_filename(fname))
+                dest_path = os.path.join(temp_upload_dir, safe_filename(fname))
                 if src_path != dest_path:
                     lock_path = dest_path + '.lock'
                     with FileLock(lock_path):
@@ -539,7 +539,7 @@ async def assemble_file(
     filename: str = Form(...),
     expected_hash: Optional[str] = Form(None)
 ):
-    filename = secure_filename(filename)
+    filename = safe_filename(filename)
     if not all([upload_id, file_id, filename, total_chunks]):
         raise HTTPException(status_code=400, detail='Missing assembly parameters')
 

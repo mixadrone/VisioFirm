@@ -9,6 +9,7 @@ import os
 from visiofirm.config import TMP_FOLDER
 from ultralytics.models.sam import SAM2VideoPredictor, SAM
 import sqlite3
+from contextlib import closing
 import json
 from visiofirm.utils.downloader import get_or_download_model
 import copy
@@ -102,7 +103,7 @@ class VFTrackerBase:
         self.video_w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
 
     def _get_frame_data(self):
-        with sqlite3.connect(self.project.db_path) as conn:
+        with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT video_id, absolute_path, fps, frame_count, width, height FROM Videos WHERE absolute_path = ?', (self.video_path,))
             result = cursor.fetchone()
@@ -115,17 +116,17 @@ class VFTrackerBase:
             # Use DB fps if available, else fall back to 30 (will be overwritten by cap if opened)
             self.fps = fps or self.fps
 
-        start_frame = max(0, min(self.start_frame, total_frames - 1))
-        end_frame = max(start_frame, min(self.end_frame, total_frames - 1))
+            start_frame = max(0, min(self.start_frame, total_frames - 1))
+            end_frame = max(start_frame, min(self.end_frame, total_frames - 1))
 
-        # Query existing frames in range
-        cursor.execute('''
-            SELECT frame_number, subsampled
-            FROM Frames
-            WHERE video_id = ? AND frame_number BETWEEN ? AND ?
-            ORDER BY frame_number
-        ''', (self.video_id, start_frame, end_frame))
-        db_frames = cursor.fetchall()
+            # Query existing frames in range (inside the block: the connection closes on exit)
+            cursor.execute('''
+                SELECT frame_number, subsampled
+                FROM Frames
+                WHERE video_id = ? AND frame_number BETWEEN ? AND ?
+                ORDER BY frame_number
+            ''', (self.video_id, start_frame, end_frame))
+            db_frames = cursor.fetchall()
 
         if len(db_frames) != (end_frame - start_frame + 1):
             logger.warning(f"Missing {(end_frame - start_frame + 1) - len(db_frames)} frames in range [{start_frame}, {end_frame}] for video {self.video_id}")
@@ -267,7 +268,7 @@ class VFTrackerBase:
     def push_to_db(self):
         if self.status != 'completed':
             raise RuntimeError("Tracking must be completed before pushing to DB")
-        with sqlite3.connect(self.project.db_path) as conn:
+        with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
             cursor = conn.cursor()
             frame_to_image_id = {}
             for frame_num, ts, subsampled, image_id in self.frame_data:

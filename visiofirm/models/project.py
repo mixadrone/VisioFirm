@@ -14,6 +14,42 @@ from tqdm import tqdm
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
+def _delete_for_image_ids(cursor, table, image_ids, extra_sql='', extra_params=()):
+    """DELETE rows of ``table`` whose image_id is in ``image_ids``; returns rows deleted.
+
+    Uses bound parameters in batches so one id works (``IN (5,)`` was a syntax
+    error) and large videos stay under SQLite's variable limit.
+    """
+    ids = list(image_ids)
+    deleted = 0
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        placeholders = ','.join('?' * len(batch))
+        cursor.execute(
+            f'DELETE FROM {table} WHERE image_id IN ({placeholders}){extra_sql}',
+            (*batch, *extra_params),
+        )
+        deleted += cursor.rowcount
+    return deleted
+
+
+def obb_corners_to_box(points_norm, img_width, img_height):
+    """Convert 4 normalized YOLO-OBB corners into the stored rotated-box form.
+
+    The stored form (used by the exporter and the canvas) is the unrotated box
+    ``[x, y, width, height]`` (top-left corner and true side lengths) plus
+    ``rotation`` in degrees about the box centre. Returns ``(bbox, rotation)``.
+    """
+    pts = [(points_norm[i] * img_width, points_norm[i + 1] * img_height) for i in range(0, 8, 2)]
+    (x1, y1), (x2, y2), (x3, y3), _ = pts
+    width = math.hypot(x2 - x1, y2 - y1)
+    height = math.hypot(x3 - x2, y3 - y2)
+    rotation = math.degrees(math.atan2(y2 - y1, x2 - x1))
+    center_x = sum(p[0] for p in pts) / 4
+    center_y = sum(p[1] for p in pts) / 4
+    return [center_x - width / 2, center_y - height / 2, width, height], rotation
+
 class Project:
     def __init__(self, name, description, setup_type, project_path):
         self.name = name
@@ -140,7 +176,7 @@ class Project:
             conn.commit()
 
     def add_classes(self, class_list):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             for cls in class_list:
                 cursor.execute('INSERT OR IGNORE INTO Classes (class_name) VALUES (?)', (cls,))
@@ -157,7 +193,7 @@ class Project:
             logger.error(f"Skipping corrupted image {absolute_path}: {str(e)}")
             return None
 
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('''
                 INSERT OR IGNORE INTO Images (absolute_path, width, height)
@@ -173,8 +209,27 @@ class Project:
                 logger.error(f"Failed to add image to database: {absolute_path}")
                 return None
 
+    def find_image_by_name(self, filename):
+        """Find an image by its file name, ignoring case and directory.
+
+        Returns ``(image_id, absolute_path)`` only when exactly one stored image
+        has that file name, otherwise ``(None, None)``. Unlike a ``LIKE '%name'``
+        query, ``1.jpg`` does not match ``img_1.jpg``.
+        """
+        target = os.path.basename(str(filename)).casefold()
+        if not target:
+            return None, None
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            rows = conn.execute('SELECT image_id, absolute_path FROM Images').fetchall()
+        matches = [row for row in rows if os.path.basename(row[1]).casefold() == target]
+        if len(matches) != 1:
+            if len(matches) > 1:
+                logger.warning(f"Image name {filename!r} is ambiguous: {len(matches)} matches")
+            return None, None
+        return matches[0][0], matches[0][1]
+
     def get_images(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT image_id, absolute_path, width, height FROM Images')
             images = cursor.fetchall()
@@ -203,7 +258,7 @@ class Project:
             return None
 
     def get_annotation_style_config(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute(
                 'SELECT annotation_style_config FROM Project_Configuration WHERE project_name = ?',
@@ -220,7 +275,7 @@ class Project:
 
     def set_annotation_style_config(self, style_config):
         payload = json.dumps(style_config)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute(
                 '''
@@ -234,7 +289,7 @@ class Project:
 
     def add_images(self, absolute_paths):
         print(f"Adding {len(absolute_paths)} images to project '{self.name}'...") 
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             image_data = []
             with tqdm(total=len(absolute_paths), desc=f"Verifying/Adding images to {self.name}", unit="img") as pbar:
@@ -280,7 +335,7 @@ class Project:
             return None
 
         name = os.path.basename(absolute_path)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('''
                 INSERT OR IGNORE INTO Videos (absolute_path, name, duration, fps, frame_count, width, height)
@@ -297,7 +352,7 @@ class Project:
                 return None
 
     def add_selected_frames(self, video_id, target_fps=5):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT absolute_path, fps, frame_count, width, height FROM Videos WHERE video_id = ?', (video_id,))
             result = cursor.fetchone()
@@ -324,7 +379,7 @@ class Project:
                 pbar.update(1)
 
         if image_data:
-            with sqlite3.connect(self.db_path) as conn:
+            with closing(sqlite3.connect(self.db_path)) as conn, conn:
                 cursor = conn.cursor()
                 cursor.executemany('''
                     INSERT OR IGNORE INTO Images (absolute_path, width, height)
@@ -353,7 +408,7 @@ class Project:
         return added
 
     def get_videos(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT video_id, absolute_path, name, duration, fps, frame_count FROM Videos')
             videos = cursor.fetchall()
@@ -361,7 +416,7 @@ class Project:
             return videos
         
     def get_video_path(self, video_id):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT absolute_path FROM Videos WHERE video_id = ?', (video_id,))
             result = cursor.fetchone()
@@ -373,7 +428,7 @@ class Project:
                 raise ValueError(f"Video ID {video_id} not found")
             
     def get_frames_for_video(self, video_id):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('''
                 SELECT f.frame_id, f.frame_number, f.subsampled
@@ -398,7 +453,7 @@ class Project:
     
     def save_annotations(self, image_path, annotations, user_id=None):
         #print(f"Saving annotations for image '{os.path.basename(image_path)}' in project '{self.name}'...")
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (image_path,))
             image_id = cursor.fetchone()
@@ -708,7 +763,7 @@ class Project:
                 return {'annotations': annotations, 'preannotations': preannotations}
 
     def get_video_annotations(self, video_id):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             
             cursor.execute('''
@@ -724,15 +779,15 @@ class Project:
                 return {}
             
             image_ids = [row[2] for row in frames]
-            image_ids_tuple = tuple(image_ids)
+            frame_images_sql = 'SELECT image_id FROM Frames WHERE video_id = ?'
             
             annotations_by_image = {iid: [] for iid in image_ids}
             if self.setup_type == "Classification":
                 cursor.execute(f'''
                     SELECT annotation_id, image_id, class_name
                     FROM Annotations
-                    WHERE image_id IN {image_ids_tuple}
-                ''')
+                    WHERE image_id IN ({frame_images_sql})
+                ''', (video_id,))
                 for row in cursor.fetchall():
                     image_id = row[1]
                     anno = {
@@ -746,8 +801,8 @@ class Project:
                 cursor.execute(f'''
                     SELECT annotation_id, image_id, type, class_name, x, y, width, height, rotation, segmentation
                     FROM Annotations
-                    WHERE image_id IN {image_ids_tuple}
-                ''')
+                    WHERE image_id IN ({frame_images_sql})
+                ''', (video_id,))
                 for row in cursor.fetchall():
                     image_id = row[1]
                     anno = {
@@ -785,8 +840,8 @@ class Project:
                 cursor.execute(f'''
                     SELECT preannotation_id, image_id, class_name, confidence
                     FROM Preannotations
-                    WHERE image_id IN {image_ids_tuple}
-                ''')
+                    WHERE image_id IN ({frame_images_sql})
+                ''', (video_id,))
                 for row in cursor.fetchall():
                     image_id = row[1]
                     preanno = {
@@ -801,8 +856,8 @@ class Project:
                 cursor.execute(f'''
                     SELECT preannotation_id, image_id, type, class_name, x, y, width, height, rotation, segmentation, confidence
                     FROM Preannotations
-                    WHERE image_id IN {image_ids_tuple}
-                ''')
+                    WHERE image_id IN ({frame_images_sql})
+                ''', (video_id,))
                 for row in cursor.fetchall():
                     image_id = row[1]
                     preanno = {
@@ -935,7 +990,7 @@ class Project:
                                 (path for path in image_paths if os.path.basename(path).lower() == image_file.lower()), None
                             )
                             if absolute_image_path:
-                                with sqlite3.connect(self.db_path) as conn:
+                                with closing(sqlite3.connect(self.db_path)) as conn, conn:
                                     cursor = conn.cursor()
                                     cursor.execute('SELECT width, height FROM Images WHERE absolute_path = ?', (absolute_image_path,))
                                     result = cursor.fetchone()
@@ -957,17 +1012,8 @@ class Project:
                                                         ]
                                                 elif self.setup_type == "Oriented Bounding Box":
                                                     if anno.get('obbox') and len(anno['obbox']) == 8:
-                                                        x1, y1, x2, y2, x3, y3, x4, y4 = anno['obbox']
-                                                        min_x = min(x1, x2, x3, x4) * img_width
-                                                        max_x = max(x1, x2, x3, x4) * img_width
-                                                        min_y = min(y1, y2, y3, y4) * img_height
-                                                        max_y = max(y1, y2, y3, y4) * img_height
-                                                        width = max_x - min_x
-                                                        height = max_y - min_y
-                                                        dx = (x2 - x1) * img_width
-                                                        dy = (y2 - y1) * img_height
-                                                        rotation = math.degrees(math.atan2(dy, dx))
-                                                        normalized_anno['bbox'] = [min_x, min_y, width, height]
+                                                        bbox, rotation = obb_corners_to_box(anno['obbox'], img_width, img_height)
+                                                        normalized_anno['bbox'] = bbox
                                                         normalized_anno['rotation'] = rotation
                                                 elif self.setup_type == "Segmentation":
                                                     if anno.get('segmentation'):
@@ -1008,7 +1054,7 @@ class Project:
                 if abs_img_path:
                     with open(txt_path, 'r') as f:
                         lines = f.readlines()
-                    with sqlite3.connect(self.db_path) as conn:
+                    with closing(sqlite3.connect(self.db_path)) as conn, conn:
                         cursor = conn.cursor()
                         cursor.execute('SELECT width, height FROM Images WHERE absolute_path = ?', (abs_img_path,))
                         result = cursor.fetchone()
@@ -1036,19 +1082,10 @@ class Project:
                                                 'rotation': 0
                                             })
                                         elif self.setup_type == "Oriented Bounding Box" and len(parts) == 9:
-                                            points = list(map(float, parts[1:9]))
-                                            min_x = min(points[0::2]) * img_width
-                                            max_x = max(points[0::2]) * img_width
-                                            min_y = min(points[1::2]) * img_height
-                                            max_y = max(points[1::2]) * img_height
-                                            width = max_x - min_x
-                                            height = max_y - min_y
-                                            dx = (points[2] - points[0]) * img_width
-                                            dy = (points[3] - points[1]) * img_height
-                                            rotation = math.degrees(math.atan2(dy, dx))
+                                            bbox, rotation = obb_corners_to_box(list(map(float, parts[1:9])), img_width, img_height)
                                             normalized_annotations.append({'confidence': confidence,
                                                 'category_name': class_name,
-                                                'bbox': [min_x, min_y, width, height],
+                                                'bbox': bbox,
                                                 'rotation': rotation
                                             })
                                         elif self.setup_type == "Segmentation" and len(parts) > 5 and (len(parts) - 1) % 2 == 0:
@@ -1070,7 +1107,7 @@ class Project:
         print(f"Annotation parsing completed for '{self.name}': processed {len(image_paths)} images")
 
     def get_image_count(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT COUNT(*) FROM Images')
             count = cursor.fetchone()[0]
@@ -1082,7 +1119,7 @@ class Project:
             return conn.execute(f"SELECT COUNT(*) FROM Images i WHERE {ANNOTATED_SQL}").fetchone()[0]
 
     def get_class_distribution(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('SELECT class_name, COUNT(*) FROM Annotations GROUP BY class_name')
             distribution = dict(cursor.fetchall())
@@ -1090,7 +1127,7 @@ class Project:
             return distribution
 
     def get_annotations_per_image(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute('''
                 SELECT COUNT(a.annotation_id)
@@ -1105,7 +1142,7 @@ class Project:
         """Transfer all preannotations for a video to annotations, then clear preannotations for the video."""
         try:
             # Get all image_ids for the video
-            with sqlite3.connect(self.db_path) as conn:
+            with closing(sqlite3.connect(self.db_path)) as conn, conn:
                 cursor = conn.cursor()
                 cursor.execute('''
                     SELECT DISTINCT f.image_id
@@ -1117,7 +1154,7 @@ class Project:
             transferred = 0
             for image_id in image_ids:
                 # Get preannotations for this image
-                with sqlite3.connect(self.db_path) as conn:
+                with closing(sqlite3.connect(self.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('''
                         SELECT type, class_name, x, y, width, height, rotation, segmentation, confidence
@@ -1149,7 +1186,7 @@ class Project:
         print(f"Deleting annotations for project '{self.name}' {'(image: ' + image_path + ')' if image_path else ''}{' (user: ' + str(user_id) + ')' if user_id else ''}{' (video: ' + str(video_id) + ', frames ' + str(start_frame) + '-' + str(end_frame) + ')' if video_id and start_frame is not None and end_frame is not None else ''}...")
         annotations_deleted = 0
         reviewed_deleted = 0
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             target_image_ids = set()
             if image_path:
@@ -1180,16 +1217,15 @@ class Project:
                 for row in cursor.fetchall():
                     target_image_ids.add(row[0])
 
-            if target_image_ids:
-                image_ids_tuple = tuple(target_image_ids)
+            if image_path or video_id:
+                # A filter was given: only touch the images it matched, never the whole project.
                 if user_id:
-                    cursor.execute('DELETE FROM Annotations WHERE image_id IN {t} AND user_id = ?'.format(t=image_ids_tuple), (user_id,))
+                    annotations_deleted = _delete_for_image_ids(
+                        cursor, 'Annotations', target_image_ids, ' AND user_id = ?', (user_id,))
                 else:
-                    cursor.execute('DELETE FROM Annotations WHERE image_id IN {t}'.format(t=image_ids_tuple))
-                annotations_deleted = cursor.rowcount
+                    annotations_deleted = _delete_for_image_ids(cursor, 'Annotations', target_image_ids)
                 if unmark_reviewed:
-                    cursor.execute('DELETE FROM ReviewedImages WHERE image_id IN {t}'.format(t=image_ids_tuple))
-                    reviewed_deleted = cursor.rowcount
+                    reviewed_deleted = _delete_for_image_ids(cursor, 'ReviewedImages', target_image_ids)
             elif user_id:
                 cursor.execute('DELETE FROM Annotations WHERE user_id = ?', (user_id,))
                 annotations_deleted = cursor.rowcount
@@ -1211,7 +1247,7 @@ class Project:
         """Delete preannotations for specific image/video range or all."""
         print(f"Deleting preannotations for project '{self.name}' {'(image: ' + image_path + ')' if image_path else ''}{' (video: ' + str(video_id) + ', frames ' + str(start_frame) + '-' + str(end_frame) + ')' if video_id and start_frame is not None and end_frame is not None else ''}...")
         deleted = 0
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             target_image_ids = set()
             if image_path:
@@ -1242,12 +1278,12 @@ class Project:
                 for row in cursor.fetchall():
                     target_image_ids.add(row[0])
 
-            if target_image_ids:
-                image_ids_tuple = tuple(target_image_ids)
-                cursor.execute('DELETE FROM Preannotations WHERE image_id IN {t}'.format(t=image_ids_tuple))
+            if image_path or video_id:
+                # A filter was given: only touch the images it matched, never the whole project.
+                deleted = _delete_for_image_ids(cursor, 'Preannotations', target_image_ids)
             else:
                 cursor.execute('DELETE FROM Preannotations')
-            deleted = cursor.rowcount
+                deleted = cursor.rowcount
             conn.commit()
             logger.info(f"Deleted {deleted} preannotations for project {self.name}{' (image: ' + image_path + ')' if image_path else ''}{' (video: ' + str(video_id) + ', frames ' + str(start_frame) + '-' + str(end_frame) + ')' if video_id and start_frame is not None and end_frame is not None else ''}")
             print(f"Deleted {deleted} preannotations from '{self.name}'") 
@@ -1256,7 +1292,7 @@ class Project:
     # def delete_preannotations(self, image_path=None):
     #     """Delete preannotations for specific image or all."""
     #     print(f"Deleting preannotations for project '{self.name}' {'(image: ' + image_path + ')' if image_path else 'all'}...")
-    #     with sqlite3.connect(self.db_path) as conn:
+    #     with closing(sqlite3.connect(self.db_path)) as conn, conn:
     #         cursor = conn.cursor()
     #         if image_path:
     #             cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (image_path,))
@@ -1280,7 +1316,7 @@ class Project:
     #     print(f"Deleting annotations for project '{self.name}' {'(image: ' + image_path + ')' if image_path else 'all'}...") 
     #     annotations_deleted = 0
     #     reviewed_deleted = 0
-    #     with sqlite3.connect(self.db_path) as conn:
+    #     with closing(sqlite3.connect(self.db_path)) as conn, conn:
     #         cursor = conn.cursor()
     #         if image_path:
     #             cursor.execute('SELECT image_id FROM Images WHERE absolute_path = ?', (image_path,))

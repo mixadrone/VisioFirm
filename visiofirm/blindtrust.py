@@ -5,6 +5,10 @@ VisioFirm BlindTrust API Module
 This module provides a Pythonic interface for blind trust conversion, mirroring routes/annotation.py.
 It converts pre-annotations (above threshold) to official annotations.
 
+Only images without any confirmed annotation are processed: Blind Trust never
+overwrites human work. Images that already have annotations keep their pending
+pre-annotations for manual review.
+
 Usage:
     from visiofirm.blindtrust import VFBlindTrust
     from visiofirm.projects import VFProjects
@@ -24,7 +28,9 @@ Usage:
 import threading
 import sqlite3
 import logging
+from contextlib import closing
 from tqdm import tqdm
+from visiofirm.review_status import set_image_approval
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +61,14 @@ class VFBlindTrust:
             self.progress = 0
             print(f"VisioFirm is running blind trust for project '{self.project.name}' (threshold: {self.confidence_threshold})...")  
 
-            with sqlite3.connect(self.project.db_path) as conn:
+            with closing(sqlite3.connect(self.project.db_path)) as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
                     SELECT DISTINCT i.image_id, i.absolute_path
                     FROM Images i
                     JOIN Preannotations p ON i.image_id = p.image_id
                     WHERE p.confidence >= ?
+                      AND NOT EXISTS (SELECT 1 FROM Annotations a WHERE a.image_id = i.image_id)
                 ''', (self.confidence_threshold,))
                 images = cursor.fetchall()
 
@@ -77,20 +84,19 @@ class VFBlindTrust:
                         ''', (image_id, self.confidence_threshold))
                         preannotations = cursor.fetchall()
 
-                        # Delete existing annotations
-                        cursor.execute('DELETE FROM Annotations WHERE image_id = ?', (image_id,))
-
                         for preanno in preannotations:
                             cursor.execute('''
                                 INSERT INTO Annotations (image_id, user_id, type, class_name, x, y, width, height, rotation, segmentation)
                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             ''', (image_id, self.user_id, preanno[1], preanno[2], preanno[3], preanno[4], preanno[5], preanno[6], preanno[7], preanno[8]))
 
+                        # Accepting the image rejects its below-threshold predictions.
                         cursor.execute('DELETE FROM Preannotations WHERE image_id = ?', (image_id,))
 
-                        cursor.execute('''
-                            INSERT OR REPLACE INTO ReviewedImages (image_id, user_id) VALUES (?, ?)
-                        ''', (image_id, self.user_id))
+                        set_image_approval(conn, image_id, True)
+                        if self.user_id is not None:
+                            cursor.execute('UPDATE ReviewedImages SET user_id = ? WHERE image_id = ?',
+                                           (self.user_id, image_id))
 
                         self.processed_count += 1
                         self.progress = (self.processed_count / total_images) * 100 if total_images > 0 else 100

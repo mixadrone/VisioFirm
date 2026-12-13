@@ -19,6 +19,7 @@ Usage:
 
 import os
 import sqlite3
+from contextlib import closing
 import logging
 from typing import Optional
 from pathlib import Path
@@ -49,26 +50,15 @@ class VFImageRemover:
 
     def _find_image(self) -> tuple[Optional[int], Optional[str]]:
         """Find image_id and abs_path by id or name."""
-        with sqlite3.connect(self.project.db_path) as conn:
+        with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
             cursor = conn.cursor()
             if self.image_id:
                 cursor.execute('SELECT image_id, absolute_path FROM Images WHERE image_id = ?', (self.image_id,))
                 result = cursor.fetchone()
-                return result[0], result[1] if result else None
-            elif self.image_name:
-                base = Path(self.image_name).stem
-                cursor.execute('SELECT image_id, absolute_path FROM Images WHERE absolute_path LIKE ?', (f'%{base}%',))
-                results = cursor.fetchall()
-                if len(results) == 1:
-                    return results[0][0], results[0][1]
-                elif len(results) > 1:
-                    # Try exact basename match
-                    for img_id, abs_path in results:
-                        if Path(abs_path).name.lower() == self.image_name.lower() or Path(abs_path).stem.lower() == base.lower():
-                            return img_id, abs_path
-                    logger.warning(f"Multiple matches for {self.image_name}; using first")
-                    return results[0][0], results[0][1]
-                return None, None
+                return (result[0], result[1]) if result else (None, None)
+        if self.image_name:
+            # Exact file-name match only: deleting a look-alike image is worse than not finding one.
+            return self.project.find_image_by_name(self.image_name)
         return None, None
 
     def remove(self) -> bool:
@@ -85,7 +75,7 @@ class VFImageRemover:
                 logger.info(f"Deleted image file: {abs_path}")
 
             # Delete DB entries
-            with sqlite3.connect(self.project.db_path) as conn:
+            with closing(sqlite3.connect(self.project.db_path)) as conn, conn:
                 cursor = conn.cursor()
                 cursor.execute('DELETE FROM Annotations WHERE image_id = ?', (img_id,))
                 cursor.execute('DELETE FROM Preannotations WHERE image_id = ?', (img_id,))

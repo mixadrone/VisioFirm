@@ -21,6 +21,21 @@ os.makedirs(WEIGHTS_FOLDER, exist_ok=True)
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+_PROMPT_WORDS = {"a", "an", "the", "photo", "picture", "image", "of"}
+
+
+def _strip_prompt_words(text):
+    """Lower-case a class name or detector phrase and drop leading prompt words.
+
+    Only whole leading words are removed ("a photo of a sea lion" -> "sea lion");
+    the old substring replace turned "sea lion" into "selion".
+    """
+    words = str(text).lower().split()
+    while words and words[0] in _PROMPT_WORDS:
+        words.pop(0)
+    return " ".join(words)
+
+
 class ImageProcessor:
     def __init__(
         self,
@@ -122,9 +137,9 @@ class ImageProcessor:
             combined_boxes = torch.empty((0, 4), device=self.device)
             combined_scores = torch.empty((0,), device=self.device)
         clean_labels = []
-        clean_class_set = {c.replace("a ", "").replace("an ", "").strip().lower() for c in class_list}
+        clean_class_set = {_strip_prompt_words(c) for c in class_list}
         for label in all_labels:
-            clean_label = label.replace("a ", "").replace("an ", "").replace("photo ", "").replace("picture ", "").strip().lower()
+            clean_label = _strip_prompt_words(label)
             matched_class = next((c for c in clean_class_set if clean_label in c or c in clean_label), clean_label)
             clean_labels.append(matched_class)
         valid_indices = [

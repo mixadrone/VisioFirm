@@ -46,7 +46,8 @@ class ReviewTests(unittest.TestCase):
         self.ns = dict(json=json, sqlite3=sqlite3, closing=closing, os=os, logger=logging.getLogger('test'),
                        ANNOTATED_SQL=review.ANNOTATED_SQL, APPROVED_SQL=review.APPROVED_SQL, initialize_review_status=review.initialize_review_status)
         definitions('visiofirm/models/project.py', {'__init__', '_initialize_db', 'get_setup_type',
-                    'get_images_with_status', 'get_annotated_image_count', 'get_annotations'}, self.ns, 'Project')
+                    'get_images_with_status', 'get_annotated_image_count', 'get_annotations',
+                    'find_image_by_name'}, self.ns, 'Project')
         self.project = self.ns['Project']('demo', '', 'Bounding Box', str(self.project_dir))
         self.db = self.project.db_path
         self.sql("INSERT INTO Images(image_id, absolute_path, width, height) VALUES(1, ?, 100, 100)",
@@ -56,7 +57,7 @@ class ReviewTests(unittest.TestCase):
         self.ns.update(Request=object, User=object, Depends=lambda x: None,
                        get_current_user_from_cookie=lambda: None, HTTPException=HTTPException,
                        PROJECTS_FOLDER=str(self.root), set_image_approval=review.set_image_approval,
-                       secure_filename=lambda filename: filename,  # Fixtures use safe ASCII names.
+                       safe_filename=lambda filename: filename,  # Fixtures use safe ASCII names.
                        tqdm=lambda **kw: nullcontext(SimpleNamespace(update=lambda *a: None)))
         definitions('visiofirm/routes/annotation.py', {'unapprove_image', 'save_annotations', 'get_annotations'}, self.ns)
         self.tracker = SimpleNamespace(**{name: lambda *a, **kw: None for name in

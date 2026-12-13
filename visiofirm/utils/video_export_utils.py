@@ -22,6 +22,7 @@ import zipfile
 from io import BytesIO
 import json
 import sqlite3
+from contextlib import closing
 import cv2
 import numpy as np
 from PIL import Image
@@ -44,7 +45,7 @@ def get_videos_and_frames(project, selected_videos: List[str] = None, extract_fr
     Returns:
         List of dicts: [{'video_id': int, 'path': str, 'name': str, 'fps': float, 'width': int, 'height': int, 'frames': List[Dict with 'frame_number', 'image_id']}]
     """
-    with sqlite3.connect(project.db_path) as conn:
+    with closing(sqlite3.connect(project.db_path)) as conn:
         cursor = conn.cursor()
         if selected_videos:
             placeholders = ','.join('?' for _ in selected_videos)
@@ -57,25 +58,29 @@ def get_videos_and_frames(project, selected_videos: List[str] = None, extract_fr
             cursor.execute('''
                 SELECT v.video_id, v.absolute_path, v.name, v.fps, v.width, v.height
                 FROM Videos v
-                JOIN Frames f ON v.video_id = f.video_id
-                JOIN Images i ON f.image_id = i.image_id
-                JOIN Annotations a ON i.image_id = a.image_id
-                GROUP BY v.video_id
+                WHERE EXISTS (
+                    SELECT 1 FROM Frames f JOIN Annotations a ON f.image_id = a.image_id
+                    WHERE f.video_id = v.video_id
+                )
             ''')
         videos = cursor.fetchall()
+
+        # One row per frame: EXISTS instead of JOIN, so a frame with N annotations is not repeated N times.
+        frames_by_video = {}
+        for vid in videos:
+            cursor.execute('''
+                SELECT f.frame_number, f.image_id
+                FROM Frames f
+                WHERE f.video_id = ?
+                  AND EXISTS (SELECT 1 FROM Annotations a WHERE a.image_id = f.image_id)
+                ORDER BY f.frame_number
+            ''', (vid[0],))
+            frames_by_video[vid[0]] = cursor.fetchall()
 
     video_data = []
     for vid in videos:
         video_id, path, name, fps, width, height = vid
-        cursor.execute('''
-            SELECT f.frame_number, f.image_id
-            FROM Frames f
-            JOIN Images i ON f.image_id = i.image_id
-            JOIN Annotations a ON i.image_id = a.image_id
-            WHERE f.video_id = ?
-            ORDER BY f.frame_number
-        ''', (video_id,))
-        annotated_frames = cursor.fetchall()
+        annotated_frames = frames_by_video[video_id]
         
         frames = [{'frame_number': fn, 'image_id': iid} for fn, iid in annotated_frames]
         
@@ -174,7 +179,7 @@ def generate_coco_video_export(project, videos_data: List[Dict[str, Any]], setup
                 })
                 
                 # Get annotations for this frame
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT * FROM Annotations WHERE image_id = ?', (frame_info['image_id'],))
                     rows = cursor.fetchall()
@@ -262,7 +267,7 @@ def generate_mot_export(project, videos_data: List[Dict[str, Any]], setup_type: 
                     except Exception as e:
                         logger.error(f"Failed to extract frame {frame_num} for {vid['name']}: {e}")
                 
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT * FROM Annotations WHERE image_id = ?', (frame_info['image_id'],))
                     rows = cursor.fetchall()
@@ -320,7 +325,7 @@ def generate_mask_sequence_export(project, videos_data: List[Dict[str, Any]], se
                 # Create mask: np array
                 mask = np.zeros((vid['height'], vid['width']), dtype=np.uint8)
                 
-                with sqlite3.connect(project.db_path) as conn:
+                with closing(sqlite3.connect(project.db_path)) as conn, conn:
                     cursor = conn.cursor()
                     cursor.execute('SELECT class_name, segmentation FROM Annotations WHERE image_id = ?', (frame_info['image_id'],))
                     rows = cursor.fetchall()
@@ -398,7 +403,7 @@ def generate_mask_video_export(project, videos_data: List[Dict[str, Any]], setup
             instance_counter = {}  # Reset per video (if needed, but now binary)
             
             # First pass: Build masks for annotated frames only
-            with sqlite3.connect(project.db_path) as conn:
+            with closing(sqlite3.connect(project.db_path)) as conn, conn:
                 cursor = conn.cursor()
                 for frame_num in annotated_frame_numbers:
                     image_id = frame_map[frame_num]
