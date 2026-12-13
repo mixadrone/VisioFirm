@@ -1,3 +1,4 @@
+import { precomputeMagicEmbeddings } from './sam.js';
 import {
     currentImageKey,
     currentImage,
@@ -110,6 +111,8 @@ async function _selectImageInternal(imgElement, index = -1) {
             syncApprovalButtons();
             setCurrentImageIndex(Array.from(thumbnailImages).indexOf(imgElement));
             setCurrentImage(img);
+            // Warm up Magic (SlimSAM) embeddings for the new image in the background
+            precomputeMagicEmbeddings();
 
             let loadedAnnotations = [];
             let loadedPreannotations = [];

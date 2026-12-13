@@ -1,3 +1,4 @@
+import { precomputeMagicEmbeddings } from './sam.js';
 import { navigateImage } from './viewManagement.js';
 import { mode, gridEnabled, selectedAnnotation, selectedAnnotations, setSelectedAnnotations, clearSelectedAnnotations, annotations, undoStack, viewport, currentImage, setupType, currentAnnotation, currentImageKey, thumbnailImages, currentImageIndex, setMode, setGridEnabled, setSelectedAnnotation, setSelectedPointIndex, setCurrentAnnotation, setAnnotations, setIsModified, updateTagHighlights } from './globals.js';
 import { clampAnnotationToBounds, clampToImageBounds, pushToUndoStack, scaleAnnotation } from './annotationCore.js';
@@ -209,6 +210,7 @@ export function initToolControls() {
         magicModeBtn.addEventListener('click', () => {
             setMode('magic');
             updateButtonStates();
+            precomputeMagicEmbeddings();
         });
     }
 

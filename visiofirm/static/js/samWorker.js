@@ -48,33 +48,52 @@ async function init() {
   }
 }
 
-async function precomputeEmbeddings(imageBuffer, width, height, imageId) {
-  const startTime = performance.now();
-  try {
-    // Reconstruct image data
-    const pixelData = new Uint8ClampedArray(imageBuffer);
-    const imageInput = new RawImage(pixelData, width, height, 4); // RGBA
+let embeddingsTask = null; // { imageId, promise } for the in-flight encoder run
 
-    console.log('Worker: Pre-computing embeddings for image');
+// Compute (or reuse) image embeddings. Concurrent requests for the same image
+// share one encoder run; a stale run never overwrites a newer cache entry.
+function getEmbeddings(imageBuffer, width, height, imageId) {
+  if (cachedEmbeddings && cachedEmbeddings.imageId === imageId) {
+    return Promise.resolve(cachedEmbeddings);
+  }
+  if (embeddingsTask && embeddingsTask.imageId === imageId) {
+    return embeddingsTask.promise;
+  }
+  if (!imageBuffer) {
+    return Promise.reject(new Error('Image data is required to compute embeddings'));
+  }
+  const task = { imageId };
+  task.promise = (async () => {
+    const startTime = performance.now();
+    const imageInput = new RawImage(new Uint8ClampedArray(imageBuffer), width, height, 4); // RGBA
     const imageProcessed = await processor(imageInput);
-    const embeddings = await model.get_image_embeddings(imageProcessed);
-    cachedEmbeddings = {
-      embeddings,
+    const entry = {
+      embeddings: await model.get_image_embeddings(imageProcessed),
       imageId,
       original_sizes: imageProcessed.original_sizes,
       reshaped_input_sizes: imageProcessed.reshaped_input_sizes
     };
+    if (embeddingsTask === task) {
+      cachedEmbeddings = entry;
+      embeddingsTask = null;
+    }
+    console.log(`Worker: Embeddings computed in ${((performance.now() - startTime) / 1000).toFixed(2)}s`);
+    return entry;
+  })();
+  task.promise.catch(() => {
+    if (embeddingsTask === task) embeddingsTask = null;
+  });
+  embeddingsTask = task;
+  return task.promise;
+}
 
-    const endTime = performance.now();
-    const duration = (endTime - startTime) / 1000;
-    postMessage({
-      status: 'precompute-complete',
-      imageId,
-      duration: duration.toFixed(2)
-    });
-    console.log(`Worker: Embeddings pre-computed in ${duration.toFixed(2)}s`);
+async function precomputeEmbeddings(imageBuffer, width, height, imageId) {
+  try {
+    await getEmbeddings(imageBuffer, width, height, imageId);
+    postMessage({ status: 'precompute-complete', imageId });
   } catch (e) {
-    postMessage({ status: 'error', message: e.message });
+    // Separate status so a pending segment request is not rejected by it.
+    postMessage({ status: 'precompute-error', imageId, message: e.message });
     console.error('Worker: Pre-compute failed:', e);
   }
 }
@@ -83,26 +102,8 @@ async function segment(point, imageBuffer, width, height, imageId, setupType, se
   const startTime = performance.now();
 
   try {
-    // Reconstruct image data
-    const pixelData = new Uint8ClampedArray(imageBuffer);
-    let imageInput = new RawImage(pixelData, width, height, 4); // RGBA
-
-    let imageProcessedLocal;
-    if (!cachedEmbeddings || cachedEmbeddings.imageId !== imageId) {
-      console.log('Worker: Computing embeddings (cache miss)');
-      imageProcessedLocal = await processor(imageInput);
-      cachedEmbeddings = {
-        embeddings: await model.get_image_embeddings(imageProcessedLocal),
-        imageId,
-        original_sizes: imageProcessedLocal.original_sizes,
-        reshaped_input_sizes: imageProcessedLocal.reshaped_input_sizes
-      };
-    } else {
-      console.log('Worker: Using cached embeddings');
-      imageProcessedLocal = await processor(imageInput); // For sizes
-    }
-
-    const reshaped = imageProcessedLocal.reshaped_input_sizes[0];
+    const embeddingsEntry = await getEmbeddings(imageBuffer, width, height, imageId);
+    const reshaped = embeddingsEntry.reshaped_input_sizes[0];
     const pointsArray = [
       point.x * reshaped[1] / width,
       point.y * reshaped[0] / height
@@ -112,15 +113,15 @@ async function segment(point, imageBuffer, width, height, imageId, setupType, se
     const input_labels = new Tensor("int64", labelsArray, [1, 1, 1]);
 
     const { pred_masks, iou_scores } = await model({
-      ...cachedEmbeddings.embeddings,
+      ...embeddingsEntry.embeddings,
       input_points,
       input_labels
     });
 
     const masks = await processor.post_process_masks(
       pred_masks,
-      cachedEmbeddings.original_sizes,
-      cachedEmbeddings.reshaped_input_sizes
+      embeddingsEntry.original_sizes,
+      embeddingsEntry.reshaped_input_sizes
     );
 
     const maskTensor = masks[0][0]; // [num_masks, h, w]

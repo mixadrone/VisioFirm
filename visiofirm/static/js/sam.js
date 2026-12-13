@@ -1,4 +1,4 @@
-import { currentImage, currentImageKey, currentImageIndex, thumbnailImages, annotations, selectedClass, setupType, updateTagHighlights, setSelectedAnnotation, setWorker, worker } from './globals.js';
+import { currentImage, currentImageKey, currentImageIndex, thumbnailImages, annotations, selectedClass, setupType, updateTagHighlights, setSelectedAnnotation, setWorker, worker, mode } from './globals.js';
 import { drawImage } from './annotationDrawing.js';
 import { pushToUndoStack } from './annotationCore.js';
 
@@ -66,6 +66,7 @@ export function initializeSegmentor() {
     closeMenu();
     trigger.focus();
     warmSlimSam();
+    precomputeMagicEmbeddings();
   }));
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -116,15 +117,50 @@ function ensureSlimSamReady() {
   return slimReadyPromise;
 }
 
-async function segmentWithSlimSam(point, label, image, imageKey) {
-  await ensureSlimSamReady();
-
+function readImagePixels(image) {
   const tempCanvas = document.createElement('canvas');
   tempCanvas.width = image.width;
   tempCanvas.height = image.height;
   const tempCtx = tempCanvas.getContext('2d');
   tempCtx.drawImage(image, 0, 0);
-  const imageData = tempCtx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
+  return tempCtx.getImageData(0, 0, tempCanvas.width, tempCanvas.height);
+}
+
+let lastPrecomputedId = null;
+
+/**
+ * Start computing SlimSAM image embeddings in the background for the current
+ * image, so the first Magic click on a freshly opened image is fast.
+ * Runs only while the Magic tool is active with SlimSAM selected.
+ */
+export function precomputeMagicEmbeddings() {
+  if (mode !== 'magic' || getSelectedModel() !== 'slimsam' || !currentImage) return;
+  const image = currentImage;
+  const imageId = image.src || currentImageKey;
+  if (!imageId || imageId === lastPrecomputedId) return;
+  lastPrecomputedId = imageId;
+  ensureSlimSamReady()
+    .then(() => {
+      // Skip if the user already moved on to another image.
+      if (currentImage !== image || !worker) return;
+      const imageData = readImagePixels(image);
+      worker.postMessage({
+        type: 'precompute',
+        imageBuffer: imageData.data.buffer,
+        width: imageData.width,
+        height: imageData.height,
+        imageId,
+      }, [imageData.data.buffer]);
+    })
+    .catch(() => {
+      lastPrecomputedId = null;
+    });
+}
+
+async function segmentWithSlimSam(point, label, image, imageKey) {
+  await ensureSlimSamReady();
+
+  const imageData = readImagePixels(image);
 
   return new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -148,8 +184,8 @@ async function segmentWithSlimSam(point, label, image, imageKey) {
       type: 'segment',
       point,
       imageBuffer: imageData.data.buffer,
-      width: tempCanvas.width,
-      height: tempCanvas.height,
+      width: imageData.width,
+      height: imageData.height,
       imageId: image.src || imageKey,
       setupType,
       selectedClass: label,
