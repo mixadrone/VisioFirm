@@ -189,6 +189,18 @@ html[data-theme] :is(#import-images-modal, #import-modal) .file-list > div {
 html[data-theme] :is(#import-images-modal, #import-modal) .file-list > div + div {
     border-top: 1px solid var(--border-color);
 }
+html[data-theme] :is(#import-images-modal, #import-modal, #create-project-modal) .drop-zone-browse-btn {
+    background: var(--surface-color);
+    color: var(--text-color);
+    border-color: var(--border-color);
+}
+html[data-theme] :is(#import-images-modal, #import-modal, #create-project-modal) .drop-zone-browse-btn:hover {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+html[data-theme] :is(#import-images-modal, #import-modal, #create-project-modal) .file-list-item + .file-list-item {
+    border-top: 1px solid var(--border-color);
+}
 html[data-theme] :is(#import-images-modal, #import-modal) .progress-container {
     background: var(--bg-color);
     color: var(--text-color);
@@ -222,4 +234,82 @@ html[data-theme] :is(#import-images-modal, #import-modal) .upload-success {
     html[data-theme] .modal .modal-content { max-height: calc(100dvh - 24px); padding: 20px; }
     .vf-reset-page { padding: 20px 12px; }
     .vf-reset-page .auth-card { padding: 24px 20px; }
+}
+
+/* Pre-annotator modal enhancements */
+.preannotation-scope-info {
+    font-size: 0.84rem;
+    padding: 8px 12px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+    background: var(--bg-color);
+    border: 1px solid var(--border-color);
+    color: var(--text-light);
+}
+.preannotation-scope-info.is-selected {
+    border-color: var(--primary-color);
+    color: var(--text-color);
+    font-weight: 500;
+}
+.model-path-status {
+    margin-top: 6px;
+    font-size: 0.8rem;
+    padding: 5px 9px;
+    border-radius: 6px;
+}
+.model-path-status.valid {
+    color: #16a34a;
+    background: rgba(22, 163, 74, 0.1);
+}
+.model-path-status.invalid {
+    color: #dc2626;
+    background: rgba(220, 38, 38, 0.1);
+}
+.preannotation-checkbox-label {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-weight: 500;
+}
+.preannotation-checkbox-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary-color);
+}
+.preannotation-progress-wrapper {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--bg-color);
+    border: 1px solid var(--border-color);
+}
+.preannotation-progress-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.82rem;
+    margin-bottom: 6px;
+    color: var(--text-color);
+}
+.preannotation-progress-bar {
+    width: 100%;
+    height: 8px;
+    background: var(--border-color);
+    border-radius: 999px;
+    overflow: hidden;
+}
+.preannotation-progress-fill {
+    height: 100%;
+    background: var(--primary-color);
+    transition: width 0.25s ease;
+}
+.preannotation-error-box {
+    margin: 10px 0 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(220, 38, 38, 0.12);
+    border: 1px solid rgba(220, 38, 38, 0.4);
+    color: #ef4444;
+    font-size: 0.84rem;
+    overflow-wrap: anywhere;
 }

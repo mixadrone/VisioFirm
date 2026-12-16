@@ -698,7 +698,7 @@
         renderClassTags();
 
         // Initialize drop zones
-        initDropZone(
+        const projectDropZone = initDropZone(
             dropZone,
             fileInput,
             document.getElementById('file-list'),
@@ -761,9 +761,7 @@
             document.getElementById('settings').classList.add('active');
             setupBtns.forEach(b => b.classList.remove('selected'));
             setupInput.value = '';
-            progressContainer.innerHTML = '';
-            document.getElementById('file-list').style.display = 'none';
-            document.getElementById('file-list').innerHTML = '';
+            projectDropZone.reset();
             createProjectBtn.disabled = true;
             isDataImported = false;
             document.getElementById('summary-tab').classList.add('disabled');
@@ -873,14 +871,24 @@
                         return;
                     }
                 } else if (nextTab === 'summary') {
-                    const uploadId = getStoredUploadId();
-                    if (!uploadId) {
-                        alert('Please upload files first');
+                    if (projectDropZone.getFiles().length === 0) {
+                        alert('Please add at least one file first');
                         return;
                     }
                     const classNames = document.getElementById('class-names').value;
                     if (!classNames) {
                         alert('Please enter class names');
+                        return;
+                    }
+                    let uploadId = null;
+                    try {
+                        uploadId = await projectDropZone.uploadQueuedFiles();
+                    } catch (error) {
+                        alert('Failed to upload files: ' + error.message);
+                        return;
+                    }
+                    if (!uploadId) {
+                        alert('Please add at least one file first');
                         return;
                     }
                     const setupType = setupInput.value;
@@ -973,8 +981,7 @@
                 alert('Please select a setup type');
                 return;
             }
-            const uploadId = getStoredUploadId();
-            if (!uploadId) {
+            if (projectDropZone.getFiles().length === 0) {
                 alert('Please import at least one image to create a project');
                 return;
             }
@@ -982,6 +989,12 @@
             try {
                 createProjectBtn.style.display = 'none';
                 showLoadingOverlay('Creating project...');
+
+                const uploadId = await projectDropZone.uploadQueuedFiles();
+                if (!uploadId) {
+                    alert('Please import at least one image to create a project');
+                    return;
+                }
                 
                 const formData = new FormData();
                 formData.append('project_name', document.getElementById('project-name').value);
@@ -1006,10 +1019,7 @@
                         }, 1000);
                     } else {
                         alert(result.error || 'Failed to create project');
-                        progressContainer.innerHTML = '';
-                        document.getElementById('file-list').style.display = 'none';
-                        document.getElementById('file-list').innerHTML = '';
-                        createProjectBtn.disabled = true;
+                        createProjectBtn.disabled = false;
                     }
                 } catch (jsonError) {
                     console.error('JSON Parse Error:', jsonError);
@@ -1018,14 +1028,10 @@
             } catch (error) {
                 console.error('Fetch Error:', error);
                 alert(`Project creation failed: ${error.message}`);
-                progressContainer.innerHTML = '';
-                document.getElementById('file-list').style.display = 'none';
-                document.getElementById('file-list').innerHTML = '';
-                createProjectBtn.disabled = true;
+                createProjectBtn.disabled = false;
             } finally {
                 createProjectBtn.style.display = 'block';
                 hideLoadingOverlay();
-                clearStoredData();
             }
         });    
 
@@ -1046,13 +1052,20 @@
                 alert('No project selected');
                 return;
             }
-            const uploadId = importModal.getStoredUploadId();
-            if (!uploadId) {
+            if (importModal.getFiles().length === 0) {
                 alert('Please select at least one image to import');
                 return;
             }
 
             try {
+                importSubmitBtn.disabled = true;
+                const uploadId = await importModal.uploadQueuedFiles();
+                if (!uploadId) {
+                    alert('Please select at least one image to import');
+                    importSubmitBtn.disabled = false;
+                    return;
+                }
+
                 document.getElementById('import-loading-waiter').style.display = 'flex';
                 const formData = new FormData();
                 formData.append('project_name', currentImportProject);
@@ -1065,30 +1078,20 @@
                 const result = await response.json();
                 document.getElementById('import-loading-waiter').style.display = 'none';
                 if (result.success) {
-                    importProgressContainer.innerHTML = '<p>Upload complete!</p>';
+                    importProgressContainer.innerHTML = '<p class="upload-success">Upload complete!</p>';
                     setTimeout(() => {
                         importModalElement.style.display = 'none';
                         location.reload();
                     }, 1000);
                 } else {
                     alert(result.error || 'Failed to import images');
-                    importProgressContainer.innerHTML = '';
-                    document.getElementById('import-file-list').innerHTML = '';
-                    document.getElementById('import-file-list').style.display = 'none';
-                    document.getElementById('import-drop-zone').querySelector('.drop-icon').classList.remove('loaded');
-                    document.getElementById('import-compress-message').style.display = 'none';
-                    importSubmitBtn.disabled = true;
+                    importSubmitBtn.disabled = false;
                 }
             } catch (error) {
                 console.error('Import error:', error);
                 document.getElementById('import-loading-waiter').style.display = 'none';
                 alert('Failed to import images: ' + error.message);
-                importProgressContainer.innerHTML = '';
-                document.getElementById('import-file-list').innerHTML = '';
-                document.getElementById('import-file-list').style.display = 'none';
-                document.getElementById('import-drop-zone').querySelector('.drop-icon').classList.remove('loaded');
-                document.getElementById('import-compress-message').style.display = 'none';
-                importSubmitBtn.disabled = true;
+                importSubmitBtn.disabled = importModal.getFiles().length === 0;
             }
         });
 

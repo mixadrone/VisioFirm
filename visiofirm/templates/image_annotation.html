@@ -2343,6 +2343,9 @@
                 <button class="grid-btn" id="import-images-btn" title="Import More Images">
                     <i class="fas fa-upload"></i> Import
                 </button>
+                <button class="grid-btn" id="gallery-preannotate-btn" title="Run AI Pre-annotation">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> Pre-annotate
+                </button>
             </div>
         </div>
 
@@ -3492,6 +3495,7 @@
         <div class="modal-content ai-modal-content">
             <button class="close-btn">×</button>
             <h2>AI Pre-annotator Configuration</h2>
+            <div id="preannotation-scope-info" class="preannotation-scope-info"></div>
             <form id="ai-preannotator-form">
                 <div class="form-group">
                     <label>Annotation Mode</label>
@@ -3554,6 +3558,7 @@
                         <div id="custom-model-dropdown">
                             <select id="custom-model-select">
                                 <option value="">Select Preset Model</option>
+                                <optgroup label="Saved & Local Custom Models" id="saved-custom-models-group"></optgroup>
                                 <optgroup label="YOLOv5">
                                     <option value="yolov5nu.pt">YOLOv5 Nano</option>
                                     <option value="yolov5su.pt">YOLOv5 Small</option>
@@ -3626,7 +3631,8 @@
                             </select>
                         </div>
                     </div>
-                    <p>Leave empty to use default YOLOv10x. Select a preset to auto-fill the path.</p>
+                    <p>Leave empty to use default YOLOv10x. Select a preset or saved custom model to auto-fill the path.</p>
+                    <div id="model-path-status" class="model-path-status" style="display: none;"></div>
                 </div>
                 <div class="form-group">
                     <label>Processing Unit</label>
@@ -3641,6 +3647,23 @@
                     <input type="number" id="box-threshold" name="box_threshold" min="0" max="1" step="0.01" value="0.2">
                     <p>Adjust detection sensitivity (0 to 1)</p>
                 </div>
+                <div class="form-group preannotation-checkbox-group">
+                    <label class="preannotation-checkbox-label">
+                        <input type="checkbox" id="overwrite-preannotations" name="overwrite_preannotations">
+                        <span>Overwrite existing pre-annotations</span>
+                    </label>
+                    <p>Re-run AI on images that already have unconfirmed pre-annotations (confirmed annotations are kept).</p>
+                </div>
+                <div id="preannotation-progress-wrapper" class="preannotation-progress-wrapper" style="display: none;">
+                    <div class="preannotation-progress-header">
+                        <span>Pre-annotating images...</span>
+                        <span id="preannotation-progress-text">0%</span>
+                    </div>
+                    <div class="preannotation-progress-bar">
+                        <div id="preannotation-progress-fill" class="preannotation-progress-fill" style="width: 0%;"></div>
+                    </div>
+                </div>
+                <div id="preannotation-error-box" class="preannotation-error-box" style="display: none;"></div>
                 <button type="submit" class="create-btn">Apply</button>
             </form>
         </div>

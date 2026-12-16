@@ -911,12 +911,19 @@ document.addEventListener('DOMContentLoaded', function () {
 
     importForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const uploadId = importModal.getStoredUploadId();
-        if (!uploadId) {
+        if (importModal.getFiles().length === 0) {
             alert('Please select at least one image to import');
             return;
         }
         try {
+            importSubmitBtn.disabled = true;
+            const uploadId = await importModal.uploadQueuedFiles();
+            if (!uploadId) {
+                alert('Please select at least one image to import');
+                importSubmitBtn.disabled = false;
+                return;
+            }
+
             showLoadingOverlay('Importing images...');
 
             const formData = new FormData();
@@ -931,29 +938,19 @@ document.addEventListener('DOMContentLoaded', function () {
             }
             const result = await response.json();
             if (result.success) {
-                importProgressContainer.innerHTML = '<p>Upload complete!</p>';
+                importProgressContainer.innerHTML = '<p class="upload-success">Upload complete!</p>';
                 setTimeout(() => {
                     importModalElement.style.display = 'none';
                     location.reload();
                 }, 1000);
             } else {
                 alert(result.error || 'Failed to import images');
-                importProgressContainer.innerHTML = '';
-                importFileList.innerHTML = '';
-                importFileList.style.display = 'none';
-                importDropZone.querySelector('.drop-icon').classList.remove('loaded');
-                importCompressMsg.style.display = 'none';
-                importSubmitBtn.disabled = true;
+                importSubmitBtn.disabled = false;
             }
         } catch (error) {
             console.error('Import error:', error);
             alert('Failed to import images: ' + error.message);
-            importProgressContainer.innerHTML = '';
-            importFileList.innerHTML = '';
-            importFileList.style.display = 'none';
-            importDropZone.querySelector('.drop-icon').classList.remove('loaded');
-            importCompressMsg.style.display = 'none';
-            importSubmitBtn.disabled = true;
+            importSubmitBtn.disabled = importModal.getFiles().length === 0;
         } finally {
             hideLoadingOverlay();
         }
@@ -1266,6 +1263,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     const aiPreannotatorBtn = document.getElementById('ai-preannotator-btn');
+    const galleryPreannotateBtn = document.getElementById('gallery-preannotate-btn');
     const aiPreannotatorModal = document.getElementById('ai-preannotator-modal');
     const aiPreannotatorForm = document.getElementById('ai-preannotator-form');
     const closeBtn = aiPreannotatorModal.querySelector('.close-btn');
@@ -1273,31 +1271,169 @@ document.addEventListener('DOMContentLoaded', function () {
     const modeInput = document.getElementById('mode');
     const modelPathInput = document.getElementById('model-path-input');
     const customModelSelect = document.getElementById('custom-model-select');
+    const savedCustomModelsGroup = document.getElementById('saved-custom-models-group');
+    const modelPathStatus = document.getElementById('model-path-status');
+    const preannotationScopeInfo = document.getElementById('preannotation-scope-info');
+    const overwritePreannotationsInput = document.getElementById('overwrite-preannotations');
+    const progressWrapper = document.getElementById('preannotation-progress-wrapper');
+    const progressFill = document.getElementById('preannotation-progress-fill');
+    const progressText = document.getElementById('preannotation-progress-text');
+    const errorBox = document.getElementById('preannotation-error-box');
     let statusInterval;
+    let validateTimer = null;
+
+    if (galleryPreannotateBtn && aiPreannotatorBtn) {
+        galleryPreannotateBtn.addEventListener('click', () => aiPreannotatorBtn.click());
+    }
+
+    function getSelectedGalleryImagePaths() {
+        return Array.from(document.querySelectorAll('.image-checkbox:checked'))
+            .map(cb => cb.dataset.path)
+            .filter(Boolean);
+    }
+
+    function updateScopeInfo() {
+        if (!preannotationScopeInfo) return;
+        const selected = getSelectedGalleryImagePaths();
+        if (selected.length > 0) {
+            preannotationScopeInfo.textContent = `Target: ${selected.length} selected image${selected.length === 1 ? '' : 's'} from gallery`;
+            preannotationScopeInfo.classList.add('is-selected');
+        } else {
+            preannotationScopeInfo.textContent = 'Target: All unannotated images in project';
+            preannotationScopeInfo.classList.remove('is-selected');
+        }
+    }
+
+    function showPreannotationError(msg) {
+        if (!errorBox) return;
+        if (msg) {
+            errorBox.textContent = msg;
+            errorBox.style.display = 'block';
+        } else {
+            errorBox.textContent = '';
+            errorBox.style.display = 'none';
+        }
+    }
+
+    function cleanModelPath(val) {
+        return String(val || '').trim().replace(/^["']|["']$/g, '');
+    }
+
+    async function validateModelPathInput(saveIfValid = false) {
+        if (!modelPathInput || !modelPathStatus) return true;
+        const cleaned = cleanModelPath(modelPathInput.value);
+        if (cleaned !== modelPathInput.value) {
+            modelPathInput.value = cleaned;
+        }
+        if (!cleaned) {
+            modelPathStatus.style.display = 'none';
+            modelPathStatus.textContent = '';
+            modelPathStatus.className = 'model-path-status';
+            return true;
+        }
+        try {
+            const response = await fetch('/annotation/validate_model_path', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model_path: cleaned, save: saveIfValid })
+            });
+            const data = await response.json();
+            modelPathStatus.style.display = 'block';
+            if (data.valid) {
+                modelPathStatus.className = 'model-path-status valid';
+                modelPathStatus.textContent = data.preset
+                    ? `Preset model: ${data.name}`
+                    : `Model found: ${data.name}`;
+                if (saveIfValid && !data.preset) {
+                    loadSavedCustomModels();
+                }
+                return true;
+            } else {
+                modelPathStatus.className = 'model-path-status invalid';
+                modelPathStatus.textContent = data.error || 'Model file not found';
+                return false;
+            }
+        } catch (err) {
+            console.warn('Model path validation failed:', err);
+            return true;
+        }
+    }
+
+    async function loadSavedCustomModels() {
+        if (!savedCustomModelsGroup) return;
+        try {
+            const response = await fetch('/annotation/custom_models');
+            const data = await response.json();
+            savedCustomModelsGroup.innerHTML = '';
+            if (data.success && Array.isArray(data.models) && data.models.length > 0) {
+                data.models.forEach(model => {
+                    const opt = document.createElement('option');
+                    opt.value = model.path;
+                    opt.textContent = model.exists
+                        ? `${model.name} (${model.source === 'local' ? 'local' : 'saved'})`
+                        : `${model.name} (missing)`;
+                    opt.disabled = !model.exists;
+                    savedCustomModelsGroup.appendChild(opt);
+                });
+                savedCustomModelsGroup.style.display = '';
+            } else {
+                savedCustomModelsGroup.style.display = 'none';
+            }
+        } catch (err) {
+            console.warn('Failed to load custom models:', err);
+        }
+    }
 
     if (customModelSelect && modelPathInput) {
         customModelSelect.addEventListener('change', () => {
             if (customModelSelect.value) {
                 modelPathInput.value = customModelSelect.value;
+                showPreannotationError('');
+                validateModelPathInput(false);
             }
         });
     }
 
-    async function checkPreannotationStatus() {
-        const response = await fetch(`/annotation/check_preannotation_status?project_name=${config.projectName}`);
-        const data = await response.json();
-        return data.status;
+    if (modelPathInput) {
+        modelPathInput.addEventListener('input', () => {
+            showPreannotationError('');
+            clearTimeout(validateTimer);
+            validateTimer = setTimeout(() => validateModelPathInput(false), 300);
+        });
+        modelPathInput.addEventListener('blur', () => {
+            clearTimeout(validateTimer);
+            validateModelPathInput(true);
+        });
     }
 
-    function updateUI(status) {
+    async function checkPreannotationStatus() {
+        const response = await fetch(`/annotation/check_preannotation_status?project_name=${encodeURIComponent(config.projectName)}`);
+        const data = await response.json();
+        return {
+            status: data.status || 'not_started',
+            progress: Number(data.progress || 0),
+            error: data.error || null
+        };
+    }
+
+    function updateUI(status, progress = 0, errorMsg = null) {
         const applyButton = aiPreannotatorForm.querySelector('.create-btn');
+        const pct = Math.max(0, Math.min(100, Math.round(progress)));
 
         if (status === 'running') {
             applyButton.disabled = true;
-            applyButton.textContent = 'Processing...';
+            applyButton.textContent = `Processing (${pct}%)...`;
+            if (progressWrapper) progressWrapper.style.display = 'block';
+            if (progressFill) progressFill.style.width = `${pct}%`;
+            if (progressText) progressText.textContent = `${pct}%`;
+            showPreannotationError('');
         } else {
             applyButton.disabled = false;
             applyButton.textContent = 'Apply';
+            if (progressWrapper) progressWrapper.style.display = 'none';
+            if (status === 'failed' && errorMsg) {
+                showPreannotationError(errorMsg);
+            }
             if (statusInterval) {
                 clearInterval(statusInterval);
                 statusInterval = null;
@@ -1305,26 +1441,42 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    function startStatusPolling() {
+        if (statusInterval) clearInterval(statusInterval);
+        statusInterval = setInterval(async () => {
+            try {
+                const state = await checkPreannotationStatus();
+                updateUI(state.status, state.progress, state.error);
+                if (state.status !== 'running') {
+                    clearInterval(statusInterval);
+                    statusInterval = null;
+                    if (state.status === 'completed') {
+                        showSuccessModal('Pre-annotation completed successfully');
+                        aiPreannotatorModal.style.display = 'none';
+                        setTimeout(() => location.reload(), 1500);
+                    } else if (state.status === 'failed') {
+                        showPreannotationError(state.error || 'Pre-annotation failed. Check server logs for details.');
+                    }
+                }
+            } catch (err) {
+                console.error('Status polling error:', err);
+            }
+        }, 1500);
+    }
+
     aiPreannotatorBtn.addEventListener('click', async () => {
         aiPreannotatorModal.style.display = 'flex';
+        updateScopeInfo();
+        showPreannotationError('');
+        loadSavedCustomModels();
+        if (modelPathInput && modelPathInput.value.trim()) {
+            validateModelPathInput(false);
+        }
         try {
-            const status = await checkPreannotationStatus();
-            updateUI(status);
-            if (status === 'running' && !statusInterval) {
-                statusInterval = setInterval(async () => {
-                    const newStatus = await checkPreannotationStatus();
-                    updateUI(newStatus);
-                    if (newStatus !== 'running') {
-                        clearInterval(statusInterval);
-                        statusInterval = null;
-                        if (newStatus === 'completed') {
-                            showSuccessModal('Pre-annotation completed successfully');
-                            setTimeout(() => location.reload(), 3000);
-                        } else if (newStatus === 'failed') {
-                            alert('Pre-annotation failed');
-                        }
-                    }
-                }, 2000);
+            const state = await checkPreannotationStatus();
+            updateUI(state.status, state.progress, state.error);
+            if (state.status === 'running') {
+                startStatusPolling();
             }
             const response = await fetch('/annotation/check_gpu');
             const data = await response.json();
@@ -1358,9 +1510,12 @@ document.addEventListener('DOMContentLoaded', function () {
             button.classList.add('active');
             const mode = button.dataset.mode;
             modeInput.value = mode;
+            showPreannotationError('');
             if (mode === 'custom-model') {
                 document.getElementById('custom-model-path').style.display = 'block';
                 document.getElementById('zero-shot-options').style.display = 'none';
+                loadSavedCustomModels();
+                validateModelPathInput(false);
             } else {
                 document.getElementById('custom-model-path').style.display = 'none';
                 document.getElementById('zero-shot-options').style.display = 'block';
@@ -1370,12 +1525,21 @@ document.addEventListener('DOMContentLoaded', function () {
 
     aiPreannotatorForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        showPreannotationError('');
+
+        const mode = modeInput.value;
+        if (mode === 'custom-model' && modelPathInput && modelPathInput.value.trim()) {
+            const isValid = await validateModelPathInput(true);
+            if (!isValid) {
+                showPreannotationError(modelPathStatus?.textContent || 'Invalid custom model path.');
+                return;
+            }
+        }
 
         const applyButton = aiPreannotatorForm.querySelector('.create-btn');
         applyButton.disabled = true;
-        applyButton.textContent = 'Processing...';
+        applyButton.textContent = 'Starting...';
         const formData = new FormData();
-        const mode = modeInput.value;
         formData.append('mode', mode);
         formData.append('project_name', projectName);
 
@@ -1384,9 +1548,17 @@ document.addEventListener('DOMContentLoaded', function () {
             formData.append('dino_model', dinoModel);
             formData.append('open_vocab_model', dinoModel);
         } else if (mode === 'custom-model') {
-            const modelPath = modelPathInput ? modelPathInput.value.trim() : '';
+            const modelPath = modelPathInput ? cleanModelPath(modelPathInput.value) : '';
             const presetModel = customModelSelect ? customModelSelect.value.trim() : '';
             formData.append('model_path', modelPath || presetModel || 'yolov10x.pt');
+        }
+
+        const selectedPaths = getSelectedGalleryImagePaths();
+        if (selectedPaths.length > 0) {
+            formData.append('image_paths', JSON.stringify(selectedPaths));
+        }
+        if (overwritePreannotationsInput && overwritePreannotationsInput.checked) {
+            formData.append('overwrite_preannotations', 'true');
         }
 
         const processingUnit = document.getElementById('processing-unit').value;
@@ -1399,29 +1571,17 @@ document.addEventListener('DOMContentLoaded', function () {
                 body: formData
             });
             const result = await response.json();
-            if (result.success) {
-                statusInterval = setInterval(async () => {
-                    const newStatus = await checkPreannotationStatus();
-                    updateUI(newStatus);
-                    if (newStatus !== 'running') {
-                        clearInterval(statusInterval);
-                        statusInterval = null;
-                        if (newStatus === 'completed') {
-                            showSuccessModal('Pre-annotation completed successfully');
-                            aiPreannotatorModal.style.display = 'none';
-                            setTimeout(() => location.reload(), 3000);
-                        } else if (newStatus === 'failed') {
-                            alert('Pre-annotation failed');
-                        }
-                    }
-                }, 2000);
+            if (response.ok && result.success) {
+                updateUI('running', 0, null);
+                startStatusPolling();
             } else {
-                alert(`Failed to start pre-annotation: ${result.error || 'Unknown error'}`);
+                const errMsg = result.detail || result.error || 'Failed to start pre-annotation';
+                showPreannotationError(errMsg);
                 updateUI('not_started');
             }
         } catch (error) {
             console.error('Error running pre-annotation:', error);
-            alert(`Error running pre-annotation: ${error.message}`);
+            showPreannotationError(`Error running pre-annotation: ${error.message}`);
             updateUI('not_started');
         }
     });

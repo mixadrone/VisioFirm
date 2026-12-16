@@ -352,6 +352,8 @@ class PreAnnotator:
         box_threshold: float = 0.2,
         verbose: bool = False,
         progress_callback=None, # Callback for progress updates (float progress)
+        image_paths=None,
+        overwrite_preannotations: bool = False,
     ):
         # Validate model type
         valid_models = ["yolo", "grounding_dino_tiny", "grounding_dino_base", "clip"]
@@ -364,6 +366,7 @@ class PreAnnotator:
         self.box_threshold = box_threshold
         self.verbose = verbose
         self.progress_callback = progress_callback
+        self.overwrite_preannotations = bool(overwrite_preannotations)
         # Database connection
         self.conn = sqlite3.connect(self.config_db_path)
         initialize_review_status(self.conn)
@@ -394,6 +397,18 @@ class PreAnnotator:
         self.images = cursor.fetchall()
         if not self.images:
             raise ValueError("No images found in Images table.")
+
+        if image_paths:
+            requested_names = {os.path.basename(str(p).strip()) for p in image_paths if str(p).strip()}
+            requested_norm = {os.path.normcase(os.path.normpath(str(p).strip())) for p in image_paths if str(p).strip()}
+            self.images = [
+                (img_id, abs_path)
+                for img_id, abs_path in self.images
+                if os.path.basename(abs_path) in requested_names
+                or os.path.normcase(os.path.normpath(abs_path)) in requested_norm
+            ]
+            if not self.images:
+                raise ValueError("No matching images found for pre-annotation.")
       
         # Initialize image processor
         self.image_processor = ImageProcessor(
@@ -449,14 +464,21 @@ class PreAnnotator:
         with tqdm(total=total_images, desc=f"Pre-annotating {self.model_type.upper()}", unit="img") as pbar:
             for image_id, image_path in self.images:
                 try:
-                    # Approval includes reviewed empty images. Keep existing labels intact.
-                    cursor.execute(f"""
-                        SELECT {ANNOTATED_SQL} OR EXISTS(
-                            SELECT 1 FROM Preannotations p WHERE p.image_id = i.image_id
-                        ) OR EXISTS(
-                            SELECT 1 FROM Annotations a WHERE a.image_id = i.image_id
-                        ) FROM Images i WHERE i.image_id = ?
-                    """, (image_id,))
+                    # Approval includes reviewed empty images. Keep confirmed annotations intact.
+                    if self.overwrite_preannotations:
+                        cursor.execute(f"""
+                            SELECT {ANNOTATED_SQL} OR EXISTS(
+                                SELECT 1 FROM Annotations a WHERE a.image_id = i.image_id
+                            ) FROM Images i WHERE i.image_id = ?
+                        """, (image_id,))
+                    else:
+                        cursor.execute(f"""
+                            SELECT {ANNOTATED_SQL} OR EXISTS(
+                                SELECT 1 FROM Preannotations p WHERE p.image_id = i.image_id
+                            ) OR EXISTS(
+                                SELECT 1 FROM Annotations a WHERE a.image_id = i.image_id
+                            ) FROM Images i WHERE i.image_id = ?
+                        """, (image_id,))
                     if cursor.fetchone()[0]:
                         logger.info(f"Skipping image {image_path} (image_id: {image_id}): approved or already has annotations/preannotations.")
                         skipped += 1
@@ -470,6 +492,9 @@ class PreAnnotator:
                         if self.progress_callback:
                             self.progress_callback(current_progress)
                         continue
+                    if self.overwrite_preannotations:
+                        cursor.execute("DELETE FROM Preannotations WHERE image_id = ?", (image_id,))
+                        self.conn.commit()
                     logger.info(f"Processing image: {image_path} (image_id: {image_id})")
                     image = Image.open(image_path).convert("RGB")
                   

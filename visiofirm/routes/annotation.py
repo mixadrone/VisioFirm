@@ -6,7 +6,8 @@ from visiofirm.security import get_current_user_from_cookie, User
 from tqdm import tqdm
 import os
 import json
-from visiofirm.config import PROJECTS_FOLDER, TMP_FOLDER
+from visiofirm.config import PROJECTS_FOLDER, TMP_FOLDER, WEIGHTS_FOLDER, get_cache_folder
+from visiofirm.utils.downloader import KNOWN_MODELS
 from visiofirm.projects import VFProjects
 from visiofirm.review_status import ANNOTATED_SQL, APPROVED_SQL, set_image_approval
 from visiofirm.models.project import Project
@@ -41,9 +42,46 @@ logger = logging.getLogger(__name__)
 # In-memory storage for status (shared for web; API can use instance attrs)
 preannotation_status = {}
 preannotation_progress = {}
+preannotation_errors = {}
 blind_trust_status = {}
 blind_trust_progress = {}
 preannotation_instances = {}
+
+
+def _get_saved_models_file() -> Path:
+    return Path(get_cache_folder()) / 'custom_models.json'
+
+
+def _load_saved_model_paths() -> list[str]:
+    cfg_file = _get_saved_models_file()
+    if not cfg_file.is_file():
+        return []
+    try:
+        data = json.loads(cfg_file.read_text(encoding='utf-8'))
+        if isinstance(data, list):
+            return [str(p) for p in data if isinstance(p, str) and p.strip()]
+    except Exception as exc:
+        logger.warning(f"Failed to read custom_models.json: {exc}")
+    return []
+
+
+def _save_model_path(path_str: str) -> None:
+    resolved = str(Path(path_str).expanduser().resolve())
+    paths = _load_saved_model_paths()
+    norm_existing = {os.path.normcase(os.path.normpath(p)) for p in paths}
+    if os.path.normcase(os.path.normpath(resolved)) not in norm_existing:
+        paths.insert(0, resolved)
+        _get_saved_models_file().write_text(json.dumps(paths, indent=2), encoding='utf-8')
+
+
+def _remove_model_path(path_str: str) -> None:
+    target_norm = os.path.normcase(os.path.normpath(path_str))
+    paths = [p for p in _load_saved_model_paths() if os.path.normcase(os.path.normpath(p)) != target_norm]
+    _get_saved_models_file().write_text(json.dumps(paths, indent=2), encoding='utf-8')
+
+
+def _clean_model_path_input(raw_path: str) -> str:
+    return str(raw_path or '').strip().strip('"').strip("'")
 
 
 class MagicSegmentRequest(BaseModel):
@@ -139,6 +177,17 @@ async def ai_preannotator_config(
         mode = form.get('mode')
         device = form.get('processing_unit', 'cpu')
         box_threshold = float(form.get('box_threshold', 0.2))
+        overwrite_preannotations = str(form.get('overwrite_preannotations', '')).lower() in ('true', '1', 'yes', 'on')
+
+        raw_image_paths = form.get('image_paths')
+        image_paths = None
+        if raw_image_paths:
+            try:
+                parsed_paths = json.loads(raw_image_paths)
+                if isinstance(parsed_paths, list) and len(parsed_paths) > 0:
+                    image_paths = [str(p) for p in parsed_paths if str(p).strip()]
+            except json.JSONDecodeError:
+                raise ValueError('Invalid image_paths format')
 
         if not project_name or not mode:
             raise ValueError('Project name and mode required')
@@ -161,17 +210,29 @@ async def ai_preannotator_config(
                 mode=mode,
                 device=device,
                 box_threshold=box_threshold,
-                dino_model=selected_open_vocab_model
+                dino_model=selected_open_vocab_model,
+                image_paths=image_paths,
+                overwrite_preannotations=overwrite_preannotations
             )
             model_details = selected_open_vocab_model
         elif mode == 'custom-model':
-            selected_model_path = (form.get('model_path') or '').strip() or 'yolov10x.pt'
+            selected_model_path = _clean_model_path_input(form.get('model_path')) or 'yolov10x.pt'
+            candidate = Path(selected_model_path).expanduser()
+            cached_candidate = Path(WEIGHTS_FOLDER) / selected_model_path
+            if candidate.is_file():
+                selected_model_path = str(candidate.resolve())
+                _save_model_path(selected_model_path)
+            elif not cached_candidate.is_file() and selected_model_path not in KNOWN_MODELS:
+                raise ValueError(f"Model file not found: {selected_model_path}")
+
             preannotator = VFPreAnnotator(
                 project=proj,
                 mode=mode,
                 device=device,
                 box_threshold=box_threshold,
-                model_path=selected_model_path
+                model_path=selected_model_path,
+                image_paths=image_paths,
+                overwrite_preannotations=overwrite_preannotations
             )
             model_details = selected_model_path
         elif mode == 'clip':
@@ -179,7 +240,9 @@ async def ai_preannotator_config(
                 project=proj,
                 mode=mode,
                 device=device,
-                box_threshold=box_threshold  #ignored for classif
+                box_threshold=box_threshold,  #ignored for classif
+                image_paths=image_paths,
+                overwrite_preannotations=overwrite_preannotations
             )
             model_details = 'CLIP'
         else:
@@ -187,12 +250,15 @@ async def ai_preannotator_config(
 
         preannotation_status[key] = 'running'
         preannotation_progress[key] = 0
+        preannotation_errors[key] = None
 
         # Background run with callback to update shared status
         def callback(status_dict):
             preannotation_status[key] = status_dict['status']
             progress = status_dict.get('progress', 0)
             preannotation_progress[key] = progress
+            if status_dict.get('error'):
+                preannotation_errors[key] = status_dict['error']
             tracker.log_substep('Preannotation progress update', details=status_dict)
 
         preannotator.run_threaded(callback=callback)
@@ -229,7 +295,88 @@ async def check_preannotation_status(
         raise HTTPException(status_code=400, detail='Project name required')
     status = preannotation_status.get(project_name, 'not_started')
     progress = preannotation_progress.get(project_name, 0)
-    return {'success': True, 'status': status, 'progress': progress}
+    error = preannotation_errors.get(project_name)
+    return {'success': True, 'status': status, 'progress': progress, 'error': error}
+
+
+@router.post('/validate_model_path')
+async def validate_model_path(
+    request: Request,
+    current_user: User = Depends(get_current_user_from_cookie)
+):
+    data = await request.json()
+    raw_path = _clean_model_path_input(data.get('model_path', ''))
+    save_if_valid = bool(data.get('save', False))
+    if not raw_path:
+        return {'success': True, 'valid': False, 'error': 'Path is empty'}
+
+    candidate = Path(raw_path).expanduser()
+    if candidate.is_file():
+        if candidate.suffix.lower() != '.pt':
+            return {'success': True, 'valid': False, 'error': 'Model file must have .pt extension'}
+        resolved = str(candidate.resolve())
+        if save_if_valid:
+            _save_model_path(resolved)
+        return {'success': True, 'valid': True, 'resolved_path': resolved, 'name': candidate.name}
+
+    cached_candidate = Path(WEIGHTS_FOLDER) / raw_path
+    if cached_candidate.is_file():
+        return {'success': True, 'valid': True, 'resolved_path': raw_path, 'name': cached_candidate.name}
+
+    if raw_path in KNOWN_MODELS:
+        return {'success': True, 'valid': True, 'resolved_path': raw_path, 'name': raw_path, 'preset': True}
+
+    return {'success': True, 'valid': False, 'error': f'File not found: {raw_path}'}
+
+
+@router.get('/custom_models')
+async def get_custom_models(
+    current_user: User = Depends(get_current_user_from_cookie)
+):
+    models = []
+    seen = set()
+
+    for saved_path in _load_saved_model_paths():
+        norm = os.path.normcase(os.path.normpath(saved_path))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        p = Path(saved_path)
+        models.append({
+            'name': p.name,
+            'path': saved_path,
+            'exists': p.is_file(),
+            'source': 'saved'
+        })
+
+    local_tools_dir = Path('_my_tools')
+    if local_tools_dir.is_dir():
+        for pt_file in sorted(local_tools_dir.glob('*.pt')):
+            resolved = str(pt_file.resolve())
+            norm = os.path.normcase(os.path.normpath(resolved))
+            if norm in seen:
+                continue
+            seen.add(norm)
+            models.append({
+                'name': pt_file.name,
+                'path': resolved,
+                'exists': True,
+                'source': 'local'
+            })
+
+    return {'success': True, 'models': models}
+
+
+@router.post('/delete_custom_model')
+async def delete_custom_model(
+    request: Request,
+    current_user: User = Depends(get_current_user_from_cookie)
+):
+    data = await request.json()
+    raw_path = _clean_model_path_input(data.get('model_path', ''))
+    if raw_path:
+        _remove_model_path(raw_path)
+    return {'success': True}
 
 @router.post('/blind_trust')
 async def blind_trust(

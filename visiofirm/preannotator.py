@@ -46,7 +46,7 @@ class VFPreAnnotator:
         dino_model: For zero-shot (default 'tiny').
         model_path: For custom-model (default 'yolov10x.pt').
     """
-    def __init__(self, project, mode, device='cpu', box_threshold=0.2, dino_model='tiny', model_path='yolov10x.pt'):
+    def __init__(self, project, mode, device='cpu', box_threshold=0.2, dino_model='tiny', model_path='yolov10x.pt', image_paths=None, overwrite_preannotations=False):
         if project.setup_type == "Classification":
             self.mode = 'clip'
         elif mode not in ['zero-shot', 'custom-model']:
@@ -57,8 +57,11 @@ class VFPreAnnotator:
         self.box_threshold = box_threshold
         self.dino_model = dino_model
         self.model_path = model_path
+        self.image_paths = image_paths
+        self.overwrite_preannotations = bool(overwrite_preannotations)
         self.status = 'not_started'
         self.progress = 0
+        self.error_message = None
         self.thread = None
         self.config_db_path = self.project.db_path 
 
@@ -68,6 +71,7 @@ class VFPreAnnotator:
         try:
             self.status = 'running'
             self.progress = 0
+            self.error_message = None
             model_details = f"{self.dino_model}" if self.mode == 'zero-shot' else f"{self.model_path}"
             print(f"VisioFirm is pre-annotating images for project '{self.project.name}' using {self.mode} mode ({model_details}), threshold {self.box_threshold}...")
 
@@ -82,7 +86,9 @@ class VFPreAnnotator:
                         config_db_path=self.config_db_path,
                         device=self.device,
                         box_threshold=self.box_threshold,
-                        progress_callback=progress_cb
+                        progress_callback=progress_cb,
+                        image_paths=self.image_paths,
+                        overwrite_preannotations=self.overwrite_preannotations
                     )
                 else:
                     # Open-vocabulary YOLO-World selection runs through Ultralytics.
@@ -92,7 +98,9 @@ class VFPreAnnotator:
                         config_db_path=self.config_db_path,
                         device=self.device,
                         box_threshold=self.box_threshold,
-                        progress_callback=progress_cb
+                        progress_callback=progress_cb,
+                        image_paths=self.image_paths,
+                        overwrite_preannotations=self.overwrite_preannotations
                     )
             elif self.mode == 'custom-model':
                 proc = CorePreAnnotator(
@@ -101,7 +109,9 @@ class VFPreAnnotator:
                     config_db_path=self.config_db_path,
                     device=self.device,
                     box_threshold=self.box_threshold,
-                    progress_callback=progress_cb
+                    progress_callback=progress_cb,
+                    image_paths=self.image_paths,
+                    overwrite_preannotations=self.overwrite_preannotations
                 )
             elif self.mode == 'clip':
                 proc = CorePreAnnotator(
@@ -109,7 +119,9 @@ class VFPreAnnotator:
                     config_db_path=self.config_db_path,
                     device=self.device,
                     box_threshold=self.box_threshold,
-                    progress_callback=progress_cb
+                    progress_callback=progress_cb,
+                    image_paths=self.image_paths,
+                    overwrite_preannotations=self.overwrite_preannotations
                 )
             else:
                 raise ValueError(f"Invalid mode: {self.mode}. Choose 'zero-shot', 'custom-model', or 'clip'.")
@@ -120,6 +132,7 @@ class VFPreAnnotator:
         except Exception as e:
             print(f"Pre-annotation failed for '{self.project.name}': {str(e)}")
             logger.error(f"Pre-annotation failed for {self.project.name}: {e}")
+            self.error_message = str(e)
             self.status = 'failed'
             self.progress = 0
         finally:
@@ -148,7 +161,7 @@ class VFPreAnnotator:
             key = self.project.name
             def poll():
                 while self.thread.is_alive():
-                    callback({'status': self.status, 'progress': self.progress})
+                    callback({'status': self.status, 'progress': self.progress, 'error': self.error_message})
                     #skip local print if callback provided (e.g., web use; tqdm in core handles viz)
                     if callback is None:
                         progress = self.progress
@@ -158,7 +171,7 @@ class VFPreAnnotator:
                             print(f"Pre-annotation progress for '{key}': {progress:.1f}% ({self.status})")
                             last_progress_pre[key] = progress
                     time.sleep(1)  # Poll every second
-                callback({'status': self.status, 'progress': self.progress})
+                callback({'status': self.status, 'progress': self.progress, 'error': self.error_message})
                 # Clean up last_progress after completion
                 if key in last_progress_pre:
                     del last_progress_pre[key]

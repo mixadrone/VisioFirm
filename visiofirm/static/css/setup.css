@@ -2049,3 +2049,126 @@ input:checked + .slider:before {
     border-color: #fca5a5;
     color: #991b1b;
 }
+
+
+/* Cumulative import queue and browse controls */
+.drop-zone-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.drop-zone-browse-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--surface-color, #ffffff);
+    color: var(--text-color);
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.drop-zone-browse-btn:hover {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+.file-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px 6px !important;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 4px;
+}
+
+.file-list-count {
+    font-weight: 600;
+    font-size: 0.82rem;
+    color: var(--text-color);
+}
+
+.file-list-clear-btn {
+    background: none;
+    border: none;
+    color: #dc3545;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+.file-list-clear-btn:hover:not(:disabled) {
+    background: rgba(220, 53, 69, 0.1);
+}
+
+.file-list-clear-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.file-list-items {
+    padding: 0 !important;
+}
+
+.file-list-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 6px !important;
+}
+
+.file-list-item + .file-list-item {
+    border-top: 1px solid var(--border-color);
+}
+
+.file-list-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+}
+
+.file-list-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.file-list-size {
+    font-size: 0.75rem;
+    color: var(--text-light);
+}
+
+.file-list-remove-btn {
+    background: none;
+    border: none;
+    color: var(--text-light);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+    border-radius: 4px;
+}
+
+.file-list-remove-btn:hover:not(:disabled) {
+    color: #dc3545;
+    background: rgba(220, 53, 69, 0.1);
+}
+
+.file-list-remove-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
