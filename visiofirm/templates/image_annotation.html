@@ -2298,7 +2298,7 @@
 
     <!-- Filter & Action Toolbar (Ultralytics HUB style) -->
     {% set count_all = images|length %}
-    {% set count_annotated = images|selectattr('annotated', 'true')|list|length %}
+    {% set count_annotated = images|rejectattr('preannotated', 'true')|selectattr('annotated', 'true')|list|length %}
     {% set count_preannotated = images|selectattr('preannotated', 'true')|list|length %}
     {% set count_unannotated = count_all - count_annotated - count_preannotated %}
     <div id="tab-content-images" class="project-tab-panel active">
@@ -2323,7 +2323,7 @@
                 <button type="button" class="status-pill" data-filter="unannotated">
                     <span class="pill-dot dot-unannotated"></span>
                     <span>Not Annotated</span>
-                    <strong>{{ count_unannotated if count_unannotated > 0 else 0 }}</strong>
+                    <strong>{{ count_unannotated }}</strong>
                 </button>
             </div>
 
@@ -3059,6 +3059,16 @@
             
             <div class="style-tab-panel" data-style-panel="workflow">
                 <div class="workflow-settings-box">
+                    {% if setup_type != 'Classification' %}
+                    <div class="workflow-setting-card">
+                        <label class="workflow-switch-label">
+                            <input type="checkbox" id="setting-crosshair-guides" aria-describedby="crosshair-guides-description">
+                            <span class="workflow-switch-slider"></span>
+                            <span class="workflow-switch-title">Crosshair guides</span>
+                        </label>
+                        <p class="workflow-setting-desc" id="crosshair-guides-description">Show horizontal and vertical guides across the image while using a drawing tool. This setting is saved in this browser.</p>
+                    </div>
+                    {% endif %}
                     <!-- Gallery Cards Display Settings -->
                     <div style="margin-top: 16px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border-color);">
                         <h4 style="font-size: 0.95rem; font-weight: 600; color: var(--text-color); display: flex; align-items: center; gap: 8px;">
@@ -3320,6 +3330,13 @@
                         </button>
                         <div class="quick-settings-menu" id="quick-settings-menu" hidden>
                             <div class="quick-settings-heading">Quick settings</div>
+                            {% if setup_type != 'Classification' %}
+                            <label class="filter-class-item quick-setting-item">
+                                <input type="checkbox" class="quick-setting-checkbox" id="quick-setting-crosshair-guides">
+                                <span class="filter-class-name">Crosshair guides</span>
+                                <span class="filter-class-check"><i class="fa-solid fa-check"></i></span>
+                            </label>
+                            {% endif %}
                             <label class="filter-class-item quick-setting-item">
                                 <input type="checkbox" class="quick-setting-checkbox" id="setting-fit-to-labels">
                                 <span class="filter-class-name">Fit to labels</span>

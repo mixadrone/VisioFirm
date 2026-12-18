@@ -23,7 +23,7 @@ function fixture() {
         },
         window: { addEventListener(type, listener) { windowListeners[type] = listener; } },
         drawImage() {}, resetView() {}, updateAnnotationSummary() {},
-        toImageCoords: (x, y) => ({ x, y }), setHoveredAnnotation() {},
+        toImageCoords: (x, y) => ({ x, y }), setHoveredAnnotation() {}, setCrosshairPosition() {},
         precomputeMagicEmbeddings() {}, // imported from sam.js
         testCanvas: canvas,
     });

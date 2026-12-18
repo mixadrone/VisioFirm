@@ -10,7 +10,8 @@ function fixture(mode = 'rect', zoom = 1, annotation = { type: 'rect', x: 100, y
         localStorage: { getItem: () => null },
         document: { querySelectorAll: () => [] },
         window: { addEventListener: (name, fn) => { listeners[name] = fn; } },
-        drawImage() {}, setHoveredAnnotation() {},
+        drawImage() {}, setHoveredAnnotation() {}, setCrosshairPosition(position) { c.crosshairPosition = position; },
+        canvasListeners: {},
         inputAnnotation: annotation,
     });
     for (const file of ['globals.js', 'annotationCore.js', 'annotationInteraction.js']) {
@@ -18,7 +19,7 @@ function fixture(mode = 'rect', zoom = 1, annotation = { type: 'rect', x: 100, y
             .replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];\r?\n/gm, '').replace(/export /g, ''), c);
     }
     const run = code => vm.runInContext(code, c);
-    run(`canvas={style:{},addEventListener(){},getBoundingClientRect:()=>({left:0,top:0})};
+    run(`canvas={style:{},addEventListener(name, handler){canvasListeners[name]=handler;},getBoundingClientRect:()=>({left:0,top:0})};
         currentImage={width:1000,height:1000}; currentImageKey='test';
         updateTagHighlights=()=>{}; viewport.zoom=${zoom}; viewport.x=0; viewport.y=0;
         mode='${mode}'; setupType='Bounding Box'; annotations=[inputAnnotation];`);
@@ -30,6 +31,19 @@ function fixture(mode = 'rect', zoom = 1, annotation = { type: 'rect', x: 100, y
         up: () => c.handleMouseUp(event(0,0)),
     };
 }
+
+test('crosshair follows the pointer and clears on leave or focus loss without editing', () => {
+    const f = fixture();
+    f.move(300, 400);
+    assert.equal(f.c.crosshairPosition.x, 300);
+    assert.equal(f.c.crosshairPosition.y, 400);
+    f.c.canvasListeners.mouseleave();
+    assert.equal(f.c.crosshairPosition, null);
+    f.move(500, 600);
+    f.listeners.blur();
+    assert.equal(f.c.crosshairPosition, null);
+    assert.equal(f.run('isModified'), false);
+});
 
 test('all box handles resize with either button in Rect and Select at multiple zooms', () => {
     const handles = [[100,100,-10,-10],[200,100,10,-10],[100,200,-10,10],[200,200,10,10],

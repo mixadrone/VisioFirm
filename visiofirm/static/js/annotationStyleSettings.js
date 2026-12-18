@@ -1,6 +1,7 @@
 import { drawImage, fitToLabels, resetView } from './annotationDrawing.js';
 import {
     isFitToLabelsEnabled, setIsFitToLabelsEnabled,
+    isCrosshairGuidesEnabled, setIsCrosshairGuidesEnabled,
     isAutoSaveEnabled, setIsAutoSaveEnabled,
     isAdvanceAfterSaveEnabled, setIsAdvanceAfterSaveEnabled,
     isCardShowDots, setIsCardShowDots,
@@ -17,6 +18,8 @@ import {
     hexToRgba,
     structuredCloneSafe,
 } from './annotationStyles.js';
+
+const crosshairSwitchIds = ['setting-crosshair-guides', 'quick-setting-crosshair-guides'];
 
 export function applyCardDisplaySettings() {
     // 1. Class dots
@@ -50,6 +53,10 @@ export function syncQuickWorkflowSettingsUI() {
     if (fitToLabelsSwitch) fitToLabelsSwitch.checked = isFitToLabelsEnabled;
     if (advanceAfterSaveSwitch) advanceAfterSaveSwitch.checked = isAdvanceAfterSaveEnabled;
     if (autoSaveSwitch) autoSaveSwitch.checked = isAutoSaveEnabled;
+    for (const id of crosshairSwitchIds) {
+        const checkbox = document.getElementById(id);
+        if (checkbox) checkbox.checked = isCrosshairGuidesEnabled;
+    }
 }
 
 export function initAnnotationStyleSettings(config) {
@@ -103,6 +110,14 @@ export function initAnnotationStyleSettings(config) {
     if (autoSaveSwitch) {
         autoSaveSwitch.addEventListener('change', e => {
             setIsAutoSaveEnabled(e.target.checked);
+        });
+    }
+
+    for (const id of crosshairSwitchIds) {
+        document.getElementById(id)?.addEventListener('change', event => {
+            setIsCrosshairGuidesEnabled(event.target.checked);
+            syncQuickWorkflowSettingsUI();
+            drawImage();
         });
     }
 

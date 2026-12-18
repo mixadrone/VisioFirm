@@ -196,12 +196,18 @@ export function refreshImageList() {
             if (orderChanged) row.parentElement.appendChild(row);
         });
     });
-    const visible = Array.from(document.querySelectorAll('#annotation-view .thumbnail-row'))
-        .filter(row => !row.hidden);
+    const thumbnailRows = Array.from(document.querySelectorAll('#annotation-view .thumbnail-row'));
+    const statusCounts = { all: thumbnailRows.length, annotated: 0, preannotated: 0, unannotated: 0 };
+    thumbnailRows.forEach(row => { statusCounts[imageStatus(row)]++; });
+    document.querySelectorAll('.status-pill[data-filter]').forEach(pill => {
+        pill.querySelector('strong').textContent = String(statusCounts[pill.dataset.filter]);
+    });
+
+    const visible = thumbnailRows.filter(row => !row.hidden);
     setThumbnailImages(visible.map(row => row.querySelector('img')));
     setCurrentImageIndex(thumbnailImages.findIndex(img => imagePath(img) === currentImageKey));
     if (currentImageIndex < 0 && previousIndex >= 0) excludedImageIndex = previousIndex;
-    document.querySelectorAll('#annotation-view .thumbnail-row').forEach(row => { row.dataset.index = '-1'; });
+    thumbnailRows.forEach(row => { row.dataset.index = '-1'; });
     visible.forEach((row, index) => { row.dataset.index = String(index); });
     document.querySelectorAll('[data-sort], [data-filter]').forEach(item => {
         const selected = item.dataset.sort ? item.dataset.sort === activeSort : item.dataset.filter === activeFilter;

@@ -45,6 +45,11 @@ export function setIsFitToLabelsEnabled(value) {
     isFitToLabelsEnabled = Boolean(value);
     localStorage.setItem('visiofirm_fit_to_labels', String(isFitToLabelsEnabled));
 }
+export let isCrosshairGuidesEnabled = localStorage.getItem('visiofirm_crosshair_guides') === 'true';
+export function setIsCrosshairGuidesEnabled(value) {
+    isCrosshairGuidesEnabled = Boolean(value);
+    localStorage.setItem('visiofirm_crosshair_guides', String(isCrosshairGuidesEnabled));
+}
 export let isAdvanceAfterSaveEnabled = localStorage.getItem('visiofirm_advance_after_save') === 'true';
 export function setIsAdvanceAfterSaveEnabled(value) {
     isAdvanceAfterSaveEnabled = Boolean(value);

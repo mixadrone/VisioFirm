@@ -43,10 +43,10 @@ import {
     selectedClass,
     updateTagHighlights,
     confidenceThreshold,
-    isAnnotationLabelHidden
+    isAnnotationLabelHidden,
+    isCrosshairGuidesEnabled
 } from './globals.js';
-import { drawImage } from './annotationDrawing.js';
-import { setHoveredAnnotation } from './annotationDrawing.js';
+import { drawImage, setCrosshairPosition, setHoveredAnnotation } from './annotationDrawing.js';
 import { toImageCoords, toCanvasCoords, clampToImageBounds, pushToUndoStack, clampAnnotationToBounds, isAnnotationIntersectingBox, getRotatedCorners } from './annotationCore.js';
 import { segmentArea } from './sam.js';
 
@@ -530,6 +530,7 @@ function handleMouseMove(e) {
 
 function processMouseMove(e) {
     const pos = getMousePos(canvas, e);
+    setCrosshairPosition(e.shiftKey && isDragging ? null : pos);
     const imgPos = toImageCoords(pos.x, pos.y);
 
     if (isSelectingMarquee && marqueeRect) {
@@ -1086,6 +1087,7 @@ function handleMouseUp(e) {
 function handleWheel(e) {
     e.preventDefault();
     const pos = getMousePos(canvas, e);
+    setCrosshairPosition(pos);
     const imgPos = toImageCoords(pos.x, pos.y);
     let zoomFactor = e.altKey ? (e.deltaY > 0 ? 0.99 : 1.01) : (e.deltaY > 0 ? 0.9 : 1.1);
     const newZoom = Math.max(viewport.minZoom, Math.min(viewport.maxZoom, viewport.zoom * zoomFactor));
@@ -1095,6 +1097,11 @@ function handleWheel(e) {
     drawImage();
 }
 
+function hideCrosshairGuides() {
+    setCrosshairPosition(null);
+    if (isCrosshairGuidesEnabled) drawImage();
+}
+
 export function initAnnotationInteraction() {
     if (!canvas) {
         console.error('Canvas not initialized. Call initGlobals() first.');
@@ -1102,10 +1109,14 @@ export function initAnnotationInteraction() {
     }
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('mouseleave', hideCrosshairGuides);
     canvas.addEventListener('mouseup', handleMouseUp);
     // Finish editing even when the button is released outside the canvas.
     window.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('blur', handleMouseUp);
+    window.addEventListener('blur', () => {
+        handleMouseUp();
+        hideCrosshairGuides();
+    });
     canvas.addEventListener('wheel', handleWheel);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('auxclick', (e) => {

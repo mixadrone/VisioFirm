@@ -26,11 +26,48 @@ function fixture(annotations = []) {
         // Imported from globals.js by annotationDrawing.js.
         isAnnotationSelected: () => false, selectedAnnotations: [], isSelectingMarquee: false,
         marqueeRect: null, selectedPointIndex: -1, gridSize: 50,
+        isCrosshairGuidesEnabled: false, isPanning: false, mode: 'rect',
     });
     vm.runInContext(source('annotationCore.js'), context);
     vm.runInContext(source('annotationDrawing.js'), context);
     return context;
 }
+
+test('crosshair guides span the image at fit and zoom while staying out of the margins', () => {
+    const c = fixture();
+    const path = [];
+    c.ctx = new Proxy({
+        rect: (...coords) => path.push(['clip', ...coords]),
+        moveTo: (...coords) => path.push(['move', ...coords]),
+        lineTo: (...coords) => path.push(['line', ...coords]),
+    }, { get: (target, key) => target[key] ?? (() => {}) });
+    c.setCrosshairPosition({ x: 300, y: 200 });
+    c.resetView();
+    assert.deepEqual(path, []);
+    c.isCrosshairGuidesEnabled = true;
+    c.drawImage();
+    assert.deepEqual(path.splice(0), [
+        ['clip', 50, 25, 900, 450], ['move', 50, 200], ['line', 950, 200],
+        ['move', 300, 25], ['line', 300, 475],
+    ]);
+    c.setCrosshairPosition({ x: 49, y: 200 });
+    c.drawImage();
+    assert.deepEqual(path, []);
+
+    Object.assign(c.viewport, { x: -600, y: -250, zoom: 1 });
+    c.setCrosshairPosition({ x: 300, y: 200 });
+    c.drawImage();
+    assert.deepEqual(path.splice(0), [
+        ['clip', -600, -250, 2000, 1000], ['move', -600, 200], ['line', 1400, 200],
+        ['move', 300, -250], ['line', 300, 750],
+    ]);
+    c.isPanning = true;
+    c.drawImage();
+    c.isPanning = false;
+    c.mode = 'select';
+    c.drawImage();
+    assert.deepEqual(path, []);
+});
 
 function assertVisible(context, points) {
     for (const point of points) {

@@ -17,12 +17,16 @@ import {
     canvas,
     currentAnnotation,
     isDrawing,
+    isCrosshairGuidesEnabled,
+    isPanning,
+    mode,
     isAnnotationLabelHidden
 } from './globals.js';
 import { toCanvasCoords, getRotatedCorners } from './annotationCore.js';
 import { getResolvedAnnotationStyle } from './annotationStyles.js';
 
 let hoveredAnnotation = null;
+let crosshairPosition = null;
 let dashOffset = 0;
 let neonOffset = 0;
 let lastTimestamp = 0;
@@ -31,6 +35,10 @@ let neonPhase = 0;
 
 export function setHoveredAnnotation(annotation) {
     hoveredAnnotation = annotation;
+}
+
+export function setCrosshairPosition(position) {
+    crosshairPosition = position;
 }
 
 function animateCanvasEffects(timestamp) {
@@ -97,6 +105,10 @@ export function drawImage() {
         ctx.stroke();
         ctx.restore();
     }
+    if (isCrosshairGuidesEnabled && crosshairPosition && !isPanning &&
+        (mode === 'rect' || mode === 'polygon' || mode === 'magic')) {
+        drawCrosshairGuides(drawWidth, drawHeight);
+    }
     if (selectedAnnotations && selectedAnnotations.length === 1) {
         drawSelectionHandles(selectedAnnotations[0]);
     }
@@ -106,6 +118,32 @@ export function drawImage() {
     if (isSelectingMarquee && marqueeRect) {
         drawMarqueeRect(marqueeRect);
     }
+}
+
+function drawCrosshairGuides(width, height) {
+    const { x, y } = crosshairPosition;
+    const left = viewport.x;
+    const top = viewport.y;
+    const right = left + width;
+    const bottom = top + height;
+    if (x < left || x >= right || y < top || y >= bottom) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.stroke();
+    ctx.restore();
 }
 
 function drawAnnotations() {

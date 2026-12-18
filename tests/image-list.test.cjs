@@ -31,11 +31,17 @@ function fixture(saved = null) {
         'image-filter-notice': {}, 'prev-image-btn': {}, 'next-image-btn': {},
     };
     const empty = [{}, {}];
+    const statusCounts = { all: {}, annotated: {}, preannotated: {}, unannotated: {} };
+    const statusPills = Object.entries(statusCounts).map(([filter, count]) => ({
+        dataset: { filter }, querySelector: () => count,
+    }));
     let stored = saved;
     const context = vm.createContext({
         URL, console: { ...console, warn() {} }, window: { location: { href: 'http://localhost/' } },
         document: {
-            querySelectorAll: selector => groups[selector] || (selector === '.image-list-empty' ? empty : []),
+            querySelectorAll: selector => groups[selector] || {
+                '.image-list-empty': empty, '.status-pill[data-filter]': statusPills,
+            }[selector] || [],
             getElementById: id => elements[id],
         },
         localStorage: { getItem: () => stored, setItem: (_key, value) => { stored = value; } },
@@ -53,7 +59,7 @@ function fixture(saved = null) {
         .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
     vm.runInContext(source, context);
     context.initializeImageList();
-    return { context, groups, elements, empty, stored: () => JSON.parse(stored), names: () => Array.from(context.thumbnailImages, img => img.closest().dataset.id) };
+    return { context, groups, elements, empty, statusCounts, stored: () => JSON.parse(stored), names: () => Array.from(context.thumbnailImages, img => img.closest().dataset.id) };
 }
 
 test('natural order stays synchronized across all views without changing database IDs', () => {
@@ -146,6 +152,33 @@ test('status refresh does not detach and reinsert unchanged rows', () => {
     assert.equal(moves, 0);
 });
 
+test('project status totals update after approval and unapproval with a filter active', () => {
+    const f = fixture();
+    const counts = () => Object.fromEntries(Object.entries(f.statusCounts).map(([status, count]) => [status, count.textContent]));
+    const setStatus = (id, annotated, preannotated) => {
+        for (const rows of Object.values(f.groups)) {
+            Object.assign(rows.find(row => row.dataset.id === id).dataset, { annotated, preannotated });
+        }
+        f.context.refreshImageList();
+    };
+
+    f.context.filterImages('unannotated');
+    assert.deepEqual(counts(), { all: '4', annotated: '1', preannotated: '1', unannotated: '2' });
+    setStatus('img_1.jpg', 'true', 'true');
+    assert.deepEqual(counts(), { all: '4', annotated: '0', preannotated: '2', unannotated: '2' });
+    setStatus('img_3 space.jpg', 'true', 'false');
+    setStatus('img_10.jpg', 'true', 'false');
+    setStatus('img_2.jpg', 'true', 'false');
+    setStatus('img_1.jpg', 'true', 'false');
+    assert.deepEqual(counts(), { all: '4', annotated: '4', preannotated: '0', unannotated: '0' });
+    assert.deepEqual(f.names(), []);
+    assert.ok(f.empty.every(el => !el.hidden));
+
+    setStatus('img_10.jpg', 'false', 'false');
+    assert.deepEqual(counts(), { all: '4', annotated: '3', preannotated: '0', unannotated: '1' });
+    assert.deepEqual(f.names(), ['img_10.jpg']);
+    assert.ok(f.empty.every(el => el.hidden));
+});
 
 test('pending predictions override old approval in filters and sorting', () => {
     const f = fixture();
